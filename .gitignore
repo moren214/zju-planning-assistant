@@ -1,0 +1,26 @@
+# User & runtime data (NEVER commit personal data or API keys)
+data/
+data.before-restore-*/
+sk-*
+.env
+*.log
+
+# Build & release artifacts
+dist/
+build/
+*.zip
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.lnk
+.vscode/
+.idea/

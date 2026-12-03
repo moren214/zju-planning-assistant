@@ -1,0 +1,5 @@
+# 本项目核心运行仅依赖 Python 3.10+ 标准库，无任何强制第三方依赖。
+# 如需启用「PDF 试卷直接分页转图与 AI 识题/批改」，请取消下方注释后执行：
+#   pip install -r requirements-optional.txt
+
+pymupdf>=1.24.0

@@ -1,0 +1,41 @@
+@echo off
+setlocal
+set "ZJU_APP_DIR=%~dp0"
+set PYTHONUTF8=1
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir=$env:ZJU_APP_DIR.TrimEnd('\'); if($dir -imatch '\\Temp\\(Rar.|7z|Temp\d+_|wz|BNZ)'){ exit 2 }; $py=Join-Path $dir 'server.py'; if(-not (Test-Path -LiteralPath $py)){ $cands=Get-ChildItem -LiteralPath $dir -File -Filter '*.py' | Sort-Object Name; $hit=$cands | Where-Object { try{ (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) -match 'StudyPlannerHandler' }catch{ $false } } | Select-Object -First 1; if(-not $hit){ $hit=$cands | Select-Object -First 1 }; if($hit){ $py=$hit.FullName } }; if(-not (Test-Path -LiteralPath $py)){ exit 2 }; $gui=Get-Command pythonw -ErrorAction SilentlyContinue; if(-not $gui){ $gui=Get-Command pyw -ErrorAction SilentlyContinue }; if(-not $gui){ exit 3 }; $want=(Get-FileHash -LiteralPath $py -Algorithm SHA256).Hash.Substring(0,16).ToLower(); $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$gui.Source; $psi.Arguments=([char]34 + $py + [char]34); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; [System.Diagnostics.Process]::Start($psi) | Out-Null; $deadline=(Get-Date).AddSeconds(10); $ok=$false; while((Get-Date) -lt $deadline){ foreach($p in 8765..8770){ $c=$null; try{ $c=New-Object System.Net.Sockets.TcpClient; if($c.ConnectAsync('127.0.0.1',$p).Wait(80) -and $c.Connected){ $c.Close(); $r=Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 -Uri ('http://127.0.0.1:'+$p+'/api/health'); if($r.StatusCode -eq 200){ $h=($r.Content | ConvertFrom-Json); if($h.serverHash -eq $want){ $ok=$true; break } } } }catch{} finally{ if($c){ $c.Dispose() } } }; if($ok){ break }; Start-Sleep -Milliseconds 150 }; if(-not $ok){ exit 1 }"
+if not errorlevel 1 exit /b 0
+if errorlevel 3 goto :foreground
+if errorlevel 2 goto :failed_missing
+
+chcp 65001 >nul
+echo.
+echo [ERROR] Background server did not become ready within 10s. Recent log:
+powershell -NoProfile -Command "$log=Join-Path $env:ZJU_APP_DIR 'data\server.log'; if(Test-Path -LiteralPath $log){ Get-Content -LiteralPath $log -Encoding UTF8 -Tail 25 } else { Write-Host '(data\server.log not found)' }"
+echo.
+echo Falling back to foreground console...
+
+:foreground
+chcp 65001 >nul
+title ZJU Study Planner Server
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir=$env:ZJU_APP_DIR.TrimEnd('\'); if($dir -imatch '\\Temp\\(Rar.|7z|Temp\d+_|wz|BNZ)'){ exit 2 }; $py=Join-Path $dir 'server.py'; if(-not (Test-Path -LiteralPath $py)){ $cands=Get-ChildItem -LiteralPath $dir -File -Filter '*.py' | Sort-Object Name; $hit=$cands | Where-Object { try{ (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) -match 'StudyPlannerHandler' }catch{ $false } } | Select-Object -First 1; if(-not $hit){ $hit=$cands | Select-Object -First 1 }; if($hit){ $py=$hit.FullName } }; if(-not (Test-Path -LiteralPath $py)){ exit 2 }; $cli=Get-Command python -ErrorAction SilentlyContinue; if(-not $cli){ $cli=Get-Command py -ErrorAction SilentlyContinue }; if(-not $cli){ exit 4 }; Set-Location -LiteralPath $dir; & $cli.Source $py; exit $LASTEXITCODE"
+if errorlevel 4 goto :failed_python
+if errorlevel 2 goto :failed_missing
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Server exited unexpectedly.
+    pause
+)
+exit /b %errorlevel%
+
+:failed_missing
+chcp 65001 >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('6K+35YWI5YWo6YOo6Kej5Y6L5ZCO5YaN5ZCv5Yqo')); $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('5qOA5rWL5Yiw5oKo5b2T5YmN5piv5Zyo5Y6L57yp5YyF5YaF55u05o6l5Y+M5Ye76L+Q6KGM77yI5oiW57y65bCR5ZCM57qn5ZCO56uv6ISa5pys77yJ77yBCgrmraPnoa7miZPlvIDmlrnlvI/vvJoKMS4g5Y+z6ZSu54K55Ye7IC56aXAg5Y6L57yp5YyFIC0+IOmAieaLqeOAjOWFqOmDqOino+WOi+e8qeOAjeWIsOahjOmdouaIluaZrumAmuaWh+S7tuWkue+8mwoyLiDmiZPlvIDop6PljovlkI7nmoTmlofku7blpLnvvIjnoa7orqTph4zpnaLlkIzml7bmnIkgLmJhdOOAgS5weSDlkowgLmh0bWzvvInvvJsKMy4g5YaN5Y+M5Ye76YeM6Z2i55qE44CM5ZCv5Yqo5a2m5Lmg55yL5p2/LmJhdOOAjeOAggoK5o+Q56S677ya5LuF5Y+M5Ye75omT5byAIC5odG1sIOS5n+iDveeUqOWfuuehgOiusOW9leWKn+iDve+8jOS9hiBBSSDmibnmlLnkuI7miavnoIHkvKDlm77pnIDopoHlrozmlbTop6PljovlkK/liqjjgII=')); Write-Host ''; Write-Host $t; Write-Host $m; try{(New-Object -ComObject WScript.Shell).Popup($m,0,$t,48)|Out-Null}catch{}"
+pause
+exit /b 1
+
+:failed_python
+chcp 65001 >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('5pyq5qOA5rWL5YiwIFB5dGhvbiDov5DooYznjq/looM=')); $m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('5ZCv5Yqo5pys5py65ZCO56uv5pyN5Yqh6ZyA6KaBIFB5dGhvbiAzLjEwIOWPiuS7peS4iueJiOacrOOAggoK6K+35YmN5b6AIHB5dGhvbi5vcmcg5oiWIE1pY3Jvc29mdCBTdG9yZSDlronoo4UgUHl0aG9uIDPvvIjlronoo4Xml7bor7fli77pgIkgQWRkIFB5dGhvbiB0byBQQVRI77yJ77yM5a6J6KOF5a6M5oiQ5ZCO5YaN6YeN5paw5Y+M5Ye75pys6ISa5pys44CCCgrlpoLmnpzlj6rmg7PkuLTml7borrDml6XnqIsv566XIEdQQe+8jOS5n+WPr+ebtOaOpeWPjOWHu+WQjOebruW9leS4i+eahCAuaHRtbCDmlofku7bmiZPlvIDjgII=')); Write-Host ''; Write-Host $t; Write-Host $m; try{(New-Object -ComObject WScript.Shell).Popup($m,0,$t,48)|Out-Null}catch{}"
+pause
+exit /b 1
