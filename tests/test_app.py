@@ -972,6 +972,7 @@ class TestServerAndApi(unittest.TestCase):
                     urllib.request.urlopen(bad_req, timeout=3)
                 self.assertEqual(ctx.exception.code, 400)
                 bad_body = json.loads(ctx.exception.read().decode("utf-8"))
+                ctx.exception.close()
                 self.assertFalse(bad_body.get("ok", True))
 
                 # 5. Export without images -> plain .md (practice mode puts solution in bottom appendix)
@@ -1132,6 +1133,222 @@ class TestServerAndApi(unittest.TestCase):
                         p.stdout.close()
                     if p.stderr:
                         p.stderr.close()
+
+    def test_trash_purge_dual_ai_snap_history_and_zip_update(self) -> None:
+        tiny_png = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        seen_paths: dict[str, list[str]] = {"text": [], "vision": []}
+
+        class MockTextAI(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                seen_paths["text"].append(self.path)
+                payload = {"choices": [{"message": {"content": "OK"}}]}
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        class MockVisionAI(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                seen_paths["vision"].append(self.path)
+                payload = {"choices": [{"message": {"content": "RED"}}]}
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        text_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockTextAI)
+        vision_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockVisionAI)
+        threading.Thread(target=text_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=vision_srv.serve_forever, daemon=True).start()
+
+        port = free_port()
+        base = f"http://127.0.0.1:{port}"
+        with tempfile.TemporaryDirectory(prefix="zju_test_v120_") as tmp:
+            app_dir = pathlib.Path(tmp) / "app"
+            app_dir.mkdir()
+            shutil.copy2(SERVER_PY, app_dir / "server.py")
+            shutil.copy2(HTML_PATH, app_dir / HTML_PATH.name)
+            data_dir = app_dir / "data"
+            data_dir.mkdir()
+            (data_dir / "keep_me.txt").write_text("user-secret-note", encoding="utf-8")
+
+            env = os.environ.copy()
+            env["PYTHONUTF8"] = "1"
+            proc = subprocess.Popen(
+                [sys.executable, str(app_dir / "server.py"), "--port", str(port), "--no-browser"],
+                cwd=str(app_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+            )
+            try:
+                health = wait_for_health(base, proc)
+                self.assertEqual(health.get("version"), "1.2.0")
+                html = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
+                token = extract_token(html)
+                headers = {"Origin": base, "X-ZJU-Token": token, "Content-Type": "application/json"}
+
+                # 1. Dual AI provider test (text -> MockTextAI, image -> MockVisionAI)
+                t_text = urllib.request.Request(
+                    base + "/api/ai/test",
+                    data=json.dumps({
+                        "baseUrl": f"http://127.0.0.1:{text_srv.server_address[1]}/v1",
+                        "apiKey": "k-text",
+                        "textModel": "deepseek-flash",
+                        "visionBaseUrl": f"http://127.0.0.1:{vision_srv.server_address[1]}/v1",
+                        "visionApiKey": "k-vision",
+                        "visionModel": "qwen-vl-plus",
+                        "modality": "text",
+                        "autoSave": True,
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                )
+                self.assertTrue(json.loads(urllib.request.urlopen(t_text, timeout=3).read().decode("utf-8"))["ok"])
+
+                t_img = urllib.request.Request(
+                    base + "/api/ai/test",
+                    data=json.dumps({
+                        "baseUrl": f"http://127.0.0.1:{text_srv.server_address[1]}/v1",
+                        "apiKey": "__KEEP__",
+                        "textModel": "deepseek-flash",
+                        "visionBaseUrl": f"http://127.0.0.1:{vision_srv.server_address[1]}/v1",
+                        "visionApiKey": "__KEEP__",
+                        "visionModel": "qwen-vl-plus",
+                        "modality": "image",
+                        "autoSave": True,
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                )
+                res_img = json.loads(urllib.request.urlopen(t_img, timeout=3).read().decode("utf-8"))
+                self.assertTrue(res_img["textTested"])
+                self.assertTrue(res_img["visionTested"])
+                self.assertEqual(len(seen_paths["text"]), 1)
+                self.assertEqual(len(seen_paths["vision"]), 1)
+
+                # 2. Mistake Trash -> Restore -> Purge (cleaning up orphan image file)
+                m_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/mistakes",
+                    data=json.dumps({
+                        "action": "manual_add",
+                        "subject": "calc",
+                        "topic": "回收站测试",
+                        "prompt": "测试彻底删除图片回收",
+                        "refImages": [tiny_png],
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                m_id = m_res["mistakes"][0]["id"]
+                m_img_name = pathlib.Path(m_res["mistakes"][0]["refImages"][0]).name
+                self.assertTrue((data_dir / "files" / m_img_name).is_file())
+
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/mistakes",
+                    data=json.dumps({"action": "batch_update", "op": "visibility", "ids": [m_id], "hidden": True}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                purge_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/mistakes",
+                    data=json.dumps({"action": "batch_update", "op": "purge", "ids": [m_id]}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertEqual(purge_res["updatedCount"], 1)
+                self.assertFalse(any(x["id"] == m_id for x in purge_res["mistakes"]))
+                self.assertFalse((data_dir / "files" / m_img_name).exists())
+
+                # 3. Snap History CRUD & /api/cleanup image retention
+                sh_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/snap/history",
+                    data=json.dumps({
+                        "subject": "calc",
+                        "note": "第一次拍照批改",
+                        "answerImages": [tiny_png],
+                        "items": [{"qId": "s1", "number": "1"}],
+                        "results": {"s1": {"status": "wrong", "topic": "中值定理"}},
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                sh_id = sh_res["entry"]["id"]
+                sh_img = pathlib.Path(sh_res["entry"]["answerImages"][0]).name
+                self.assertTrue((data_dir / "files" / sh_img).is_file())
+
+                # Run cleanup -> must preserve snap history referenced file
+                cl_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/cleanup", data=b"{}", headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertTrue(cl_res["ok"])
+                self.assertTrue((data_dir / "files" / sh_img).is_file())
+
+                del_sh = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/snap/history/" + sh_id, headers=headers, method="DELETE",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertEqual(len(del_sh["history"]), 0)
+
+                # 4. Update via ZIP (must protect data/, skip zip's data/, update code files)
+                upd_buf = io.BytesIO()
+                with zipfile.ZipFile(upd_buf, "w") as zf:
+                    zf.writestr("ZJU学习规划看板/server.py", SERVER_PY.read_text(encoding="utf-8") + "\n# updated-marker\n")
+                    zf.writestr("ZJU学习规划看板/ZJU学习规划看板.html", HTML_PATH.read_text(encoding="utf-8"))
+                    zf.writestr("ZJU学习规划看板/README.md", "# Updated README\n")
+                    zf.writestr("ZJU学习规划看板/data/keep_me.txt", "SHOULD_NEVER_OVERWRITE")
+                upd_req = urllib.request.Request(
+                    base + "/api/update/apply-zip?no_restart=1",
+                    data=upd_buf.getvalue(),
+                    headers={"Origin": base, "X-ZJU-Token": token, "Content-Type": "application/zip"},
+                    method="POST",
+                )
+                upd_res = json.loads(urllib.request.urlopen(upd_req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(upd_res["ok"])
+                self.assertEqual((data_dir / "keep_me.txt").read_text(encoding="utf-8"), "user-secret-note")
+                self.assertIn("# updated-marker", (app_dir / "server.py").read_text(encoding="utf-8"))
+                self.assertEqual((app_dir / "README.md").read_text(encoding="utf-8"), "# Updated README\n")
+
+                # 5. scripts/sync_app.py isolated sync test (preserves target data/)
+                sync_target = pathlib.Path(tmp) / "sync_target"
+                sync_target.mkdir()
+                (sync_target / "data").mkdir()
+                (sync_target / "data" / "planner_state.json").write_text('{"keep":true}', encoding="utf-8")
+                subprocess.run(
+                    [sys.executable, str(ROOT / "scripts" / "sync_app.py"), "--target", str(sync_target)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual((sync_target / "data" / "planner_state.json").read_text(encoding="utf-8"), '{"keep":true}')
+                self.assertTrue((sync_target / "server.py").is_file())
+                self.assertTrue((sync_target / HTML_PATH.name).is_file())
+
+                sd_req = urllib.request.Request(base + "/api/shutdown", data=b"{}", headers=headers, method="POST")
+                urllib.request.urlopen(sd_req, timeout=3).close()
+                proc.wait(timeout=5)
+            finally:
+                text_srv.shutdown()
+                text_srv.server_close()
+                vision_srv.shutdown()
+                vision_srv.server_close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
 
 
 if __name__ == "__main__":

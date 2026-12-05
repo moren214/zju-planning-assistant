@@ -12,6 +12,8 @@ Provides:
 from __future__ import annotations
 
 import argparse
+import ast
+from email.utils import parsedate_to_datetime
 import base64
 import hashlib
 import io
@@ -83,7 +85,12 @@ MISTAKES_PATH = DATA_DIR / "mistakes.json"
 STATE_PATH = DATA_DIR / "planner_state.json"
 DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
+SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
+APP_VERSION = "1.2.0"
+GITHUB_REPO = "moren214/zju-planning-assistant"
+MAX_SNAP_HISTORY = 20
+MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
 
 
 def ensure_std_streams() -> None:
@@ -107,6 +114,7 @@ ATTACHMENT_NAME = re.compile(r"[0-9a-f]{16,64}\.(?:pdf|png|jpe?g|webp|gif)")
 SESSION_TOKEN = secrets.token_urlsafe(24)
 
 DATA_LOCK = threading.Lock()
+PAPER_GENERATION_JOBS: dict[str, tuple[str, float]] = {}
 ACTIVE_SERVER: ThreadingHTTPServer | None = None
 
 
@@ -203,15 +211,32 @@ def get_ai_config() -> dict[str, Any]:
     cached = cfg.get("cachedModels")
     if not isinstance(cached, list):
         cached = []
+    vcached = cfg.get("visionCachedModels")
+    if not isinstance(vcached, list):
+        vcached = []
     return {
         "baseUrl": str(cfg.get("baseUrl", "")).strip(),
         "apiKey": str(cfg.get("apiKey", "")).strip(),
         "textModel": str(cfg.get("textModel", "")).strip(),
         "visionModel": str(cfg.get("visionModel", "")).strip(),
+        "visionBaseUrl": str(cfg.get("visionBaseUrl", "")).strip(),
+        "visionApiKey": str(cfg.get("visionApiKey", "")).strip(),
         "cachedModels": [str(m).strip() for m in cached if str(m).strip()],
+        "visionCachedModels": [str(m).strip() for m in vcached if str(m).strip()],
         "textTested": bool(cfg.get("textTested")),
         "visionTested": bool(cfg.get("visionTested")),
     }
+
+
+def effective_vision_cfg(cfg: dict[str, Any]) -> dict[str, Any]:
+    vbase = str(cfg.get("visionBaseUrl") or "").strip()
+    if vbase:
+        return {
+            **cfg,
+            "baseUrl": vbase,
+            "apiKey": str(cfg.get("visionApiKey") or "").strip(),
+        }
+    return cfg
 
 
 def instance_id() -> str:
@@ -227,6 +252,190 @@ def _compute_server_fingerprint() -> str:
 
 SERVER_FINGERPRINT = _compute_server_fingerprint()
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+_UPDATE_WHITELIST_FILES = {
+    "00_请先全部解压再双击启动.txt",
+    "启动学习看板.bat",
+    "start.sh",
+    "server.py",
+    "app.ico",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "requirements-optional.txt",
+}
+
+
+def _parse_semver(tag: str) -> tuple[int, ...]:
+    core = str(tag or "").strip().lstrip("vV").split("-", 1)[0]
+    nums: list[int] = []
+    for part in core.split(".")[:4]:
+        m = re.match(r"(\d+)", part.strip())
+        if not m:
+            break
+        nums.append(int(m.group(1)))
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def check_github_update(timeout: float = 8.0) -> dict[str, Any]:
+    api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    repo_releases_url = f"https://github.com/{GITHUB_REPO}/releases"
+    req = urllib.request.Request(
+        api_url,
+        headers={
+            "User-Agent": f"ZJU-Study-Planner/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            rel = json.loads(resp.read(512 * 1024).decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {
+                "ok": True,
+                "currentVersion": APP_VERSION,
+                "latestVersion": "",
+                "hasUpdate": False,
+                "noRelease": True,
+                "releaseUrl": repo_releases_url,
+                "message": "GitHub 仓库暂未发布正式 Release。",
+            }
+        raise RuntimeError(f"检查更新失败 HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"无法连接 GitHub（{exc.reason}），可稍后重试或手动下载更新包。") from exc
+
+    tag = str(rel.get("tag_name") or "").strip()
+    latest_ver = tag.lstrip("vV")
+    assets = rel.get("assets") if isinstance(rel.get("assets"), list) else []
+    zip_asset = next(
+        (a for a in assets if isinstance(a, dict) and str(a.get("name") or "").lower().endswith(".zip")),
+        None,
+    )
+    has_update = bool(latest_ver) and _parse_semver(latest_ver) > _parse_semver(APP_VERSION)
+    return {
+        "ok": True,
+        "currentVersion": APP_VERSION,
+        "latestVersion": latest_ver,
+        "tagName": tag,
+        "hasUpdate": has_update,
+        "noRelease": False,
+        "releaseUrl": str(rel.get("html_url") or repo_releases_url),
+        "publishedAt": str(rel.get("published_at") or ""),
+        "notes": str(rel.get("body") or "").strip()[:1500],
+        "zipName": str(zip_asset.get("name") or "") if zip_asset else "",
+        "zipDownloadUrl": str(zip_asset.get("browser_download_url") or "") if zip_asset else "",
+    }
+
+
+def _strip_single_zip_prefix(names: list[str]) -> str:
+    clean = [n for n in names if n and not n.endswith("/")]
+    if not clean:
+        return ""
+    first_parts = [n.split("/", 1)[0] for n in clean]
+    if len(set(first_parts)) == 1 and "/" in clean[0]:
+        candidate = first_parts[0]
+        if candidate.lower() != "data" and all(n.startswith(candidate + "/") for n in clean):
+            return candidate + "/"
+    return ""
+
+
+def _allowed_update_rel(rel: str) -> bool:
+    if not rel or rel.endswith("/") or rel.startswith("/"):
+        return False
+    parts = [p for p in rel.split("/") if p]
+    if not parts or any(p in ("..", ".") for p in parts):
+        return False
+    low_first = parts[0].lower()
+    if low_first in ("data", ".git", "__pycache__", "tests", "dist", "build"):
+        return False
+    if "\\" in rel:
+        return False
+    if len(parts) == 1:
+        return parts[0] in _UPDATE_WHITELIST_FILES or parts[0].lower().endswith(".html")
+    return parts[0] == "assets"
+
+
+def apply_update_zip(archive: zipfile.ZipFile) -> int:
+    infos = archive.infolist()
+    if not infos:
+        raise ValueError("压缩包为空。")
+    total_size = 0
+    raw_names: list[str] = []
+    for info in infos:
+        if "\\" in info.filename or info.filename.startswith("/"):
+            raise ValueError(f"压缩包包含非法路径：{info.filename}")
+        parts = [p for p in info.filename.split("/") if p]
+        if ".." in parts:
+            raise ValueError(f"压缩包包含不安全路径：{info.filename}")
+        total_size += max(0, int(info.file_size))
+        if total_size > 128 * 1024 * 1024:
+            raise ValueError("压缩包解压后体积异常过大。")
+        raw_names.append(info.filename)
+
+    prefix = _strip_single_zip_prefix(raw_names)
+    staged_files: list[tuple[str, bytes]] = []
+    for info in infos:
+        if info.is_dir():
+            continue
+        rel = info.filename[len(prefix):] if prefix and info.filename.startswith(prefix) else info.filename
+        if not _allowed_update_rel(rel):
+            continue
+        staged_files.append((rel, archive.read(info.filename)))
+
+    by_rel = {rel: raw for rel, raw in staged_files}
+    if "server.py" not in by_rel:
+        raise ValueError("压缩包中缺少 server.py，请确认选择了正确的发布版 .zip。")
+    if not any("/" not in rel and rel.lower().endswith(".html") for rel in by_rel):
+        raise ValueError("压缩包中缺少看板 HTML 文件。")
+    try:
+        ast.parse(by_rel["server.py"].decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"新版 server.py 语法校验失败，已取消更新：{exc}") from exc
+
+    base_resolved = BASE_DIR.resolve()
+    for rel, raw in staged_files:
+        target = (base_resolved / rel).resolve()
+        if not target.is_relative_to(base_resolved):
+            raise ValueError(f"目标路径越界：{rel}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, prefix=".upd-") as tmp:
+            tmp.write(raw)
+            tmp_path = Path(tmp.name)
+        tmp_path.replace(target)
+    return len(staged_files)
+
+
+def normalize_snap_history_entry(body: dict[str, Any], existing_created_at: int | None = None) -> dict[str, Any]:
+    raw_id = str(body.get("id") or "").strip()
+    hid = raw_id if RECORD_ID.fullmatch(raw_id) else f"snap_{uuid.uuid4().hex[:10]}"
+    now_ms = int(time.time() * 1000)
+    created_at = int(existing_created_at or body.get("createdAt") or now_ms)
+    ans_imgs = _save_image_list(body.get("answerImages"))[:30]
+    q_imgs = _save_image_list(body.get("questionImages"))[:30]
+    ref_imgs = _save_image_list(body.get("refAnswerImages"))[:30]
+    raw_items = body.get("items") if isinstance(body.get("items"), list) else []
+    items = [it for it in raw_items[:60] if isinstance(it, dict)]
+    raw_results = body.get("results") if isinstance(body.get("results"), dict) else {}
+    results = {str(k)[:40]: v for k, v in raw_results.items() if isinstance(v, dict)}
+    raw_imported = body.get("importedIds") if isinstance(body.get("importedIds"), list) else []
+    imported_ids = [str(x)[:40] for x in raw_imported[:80] if str(x)]
+    return {
+        "id": hid,
+        "createdAt": created_at,
+        "updatedAt": now_ms,
+        "subject": str(body.get("subject") or "").strip()[:80],
+        "note": str(body.get("note") or "").strip()[:120],
+        "summaryHint": str(body.get("summaryHint") or "").strip()[:240],
+        "answerImages": ans_imgs,
+        "questionImages": q_imgs,
+        "refAnswerImages": ref_imgs,
+        "items": items,
+        "results": results,
+        "importedIds": imported_ids,
+    }
 
 
 ALLOWED_MAGIC_EXTS = {
@@ -515,6 +724,23 @@ def fetch_openai_models(cfg: dict[str, Any]) -> list[str]:
     return models
 
 
+class AIUpstreamError(RuntimeError):
+    def __init__(self, message: str, retry_after: int = 0):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _upstream_retry_after(value: str) -> int:
+    try:
+        delay = int(value.strip())
+    except (TypeError, ValueError):
+        try:
+            delay = int(parsedate_to_datetime(value).timestamp() - time.time() + 1)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return max(0, delay)
+
+
 def call_openai_compat(
     cfg: dict[str, Any],
     model: str,
@@ -555,9 +781,14 @@ def call_openai_compat(
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"AI 接口返回 HTTP {exc.code}: {err_body[:400]}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"无法连接到 AI 接口: {exc.reason}") from exc
+        if exc.code == 429:
+            delay = _upstream_retry_after(exc.headers.get("Retry-After", "") if exc.headers else "")
+            raise AIUpstreamError("AI 接口限流（HTTP 429）", delay) from exc
+        raise AIUpstreamError(f"AI 接口返回 HTTP {exc.code}：{err_body[:400]}") from exc
+    except (TimeoutError, urllib.error.URLError) as exc:
+        reason = getattr(exc, "reason", exc)
+        message = "AI 接口响应超时。" if isinstance(reason, TimeoutError) else f"无法连接到 AI 接口：{reason}"
+        raise AIUpstreamError(message) from exc
 
     parsed = json.loads(raw)
     choices = parsed.get("choices") or []
@@ -625,9 +856,14 @@ def call_openai_compat_stream(
         resp_cm = urllib.request.urlopen(req, timeout=240)
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"AI 接口返回 HTTP {exc.code}: {err_body[:400]}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"无法连接到 AI 接口: {exc.reason}") from exc
+        if exc.code == 429:
+            delay = _upstream_retry_after(exc.headers.get("Retry-After", "") if exc.headers else "")
+            raise AIUpstreamError("AI 接口限流（HTTP 429）", delay) from exc
+        raise AIUpstreamError(f"AI 接口返回 HTTP {exc.code}：{err_body[:400]}") from exc
+    except (TimeoutError, urllib.error.URLError) as exc:
+        reason = getattr(exc, "reason", exc)
+        message = "AI 接口响应超时。" if isinstance(reason, TimeoutError) else f"无法连接到 AI 接口：{reason}"
+        raise AIUpstreamError(message) from exc
 
     def _parse_json_reply(raw: str) -> str:
         parsed = json.loads(raw)
@@ -1264,6 +1500,14 @@ def _collect_all_referenced_files(mistakes: Any = None, drafts: Any = None) -> s
         if isinstance(furl, str) and furl.startswith("/files/"):
             used.add(furl)
         used.update(_collect_draft_images({"paper": p}))
+    snap_history = read_json_file(SNAP_HISTORY_PATH, [])
+    if isinstance(snap_history, list):
+        for rec in snap_history:
+            if isinstance(rec, dict):
+                for key in ("answerImages", "questionImages", "refAnswerImages"):
+                    for img in (rec.get(key) or []):
+                        if isinstance(img, str) and img.startswith("/files/"):
+                            used.add(img)
     return used
 
 
@@ -1326,8 +1570,7 @@ def validate_planner_state(state: Any) -> None:
         ):
             raise ValueError(f"看板 {name} 记录格式错误")
     if "goals" in state and (
-        not isinstance(state["goals"], list)
-        or any(
+        not isinstance(state["goals"], list) or any(
             not isinstance(goal, dict)
             or any(not isinstance(goal.get(key), str) for key in ("id", "title"))
             or any(not isinstance(goal.get(key, ""), str) for key in ("dueDate", "reviewDate"))
@@ -1803,7 +2046,9 @@ def build_backup_archive(output: Path) -> None:
         manifest = {
             "format": BACKUP_ARCHIVE_FORMAT, "version": 1, "createdAt": int(time.time() * 1000),
             "state": read_json_file(STATE_PATH, None), "papers": papers, "drafts": drafts,
-            "attempts": read_attempts(), "mistakes": mistakes, "files": files, "missingFiles": missing,
+            "attempts": read_attempts(), "mistakes": mistakes,
+            "snapHistory": read_json_file(SNAP_HISTORY_PATH, []),
+            "files": files, "missingFiles": missing,
         }
         encoded = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
         if size + len(encoded) > MAX_ARCHIVE_BYTES:
@@ -1877,6 +2122,9 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
         write_json_file(staged / DRAFTS_PATH.name, drafts)
         write_json_file(staged / ATTEMPTS_PATH.name, attempts)
         write_json_file(staged / MISTAKES_PATH.name, mistakes)
+        snap_hist = backup.get("snapHistory")
+        if isinstance(snap_hist, list):
+            write_json_file(staged / SNAP_HISTORY_PATH.name, [r for r in snap_hist if isinstance(r, dict)][:MAX_SNAP_HISTORY])
         if CONFIG_PATH.is_file():
             shutil.copy2(CONFIG_PATH, staged / CONFIG_PATH.name)
         DATA_DIR.rename(previous)
@@ -1908,7 +2156,7 @@ def build_generate_prompt(body: dict[str, Any]) -> list[dict[str, Any]]:
 
     subj_desc = {
         "calc": "浙江大学《微积分(甲) I》（5学分，校内理工大类微积分期中/期末风格，注重极限、导数、不定积分/定积分计算与中值定理/不等式证明）",
-        "python": "浙江大学《Python 程序设计》（3学分，翁恺/颜晖团队 PTA 与校内期末真题风格，贴合大一课堂，非算法竞赛风）",
+        "python": "浙江大学《Python 程序设计》（3学分，校内 PTA 与期末真题风格，覆盖基础语法与复合数据类型、函数、类与对象、文件读写与异常处理；贴合大一课堂，非算法竞赛风）",
         "chem": "浙江大学《普化实验(乙)》期末理论考（包含实验原理判断、操作规范、误差偏大/偏小分析、试剂配制与安全处理）",
         "cet4": "大学英语四级 CET-4（包含段落翻译、选词填空或仔细阅读理解训练）",
     }.get(subject, str(body.get("courseName") or subject))
@@ -1938,7 +2186,7 @@ def build_generate_prompt(body: dict[str, Any]) -> list[dict[str, Any]]:
         mix_note = (
             f"本次共 {q_count} 题："
             + (
-                f"前 1–2 题可设为 \"short\"（{'C/C++ 程序阅读、指针/数组/复杂度辨析' if is_c else '读程序写结果、切片/深浅拷贝/可变默认参数/字典集合易错辨析'}），其余设为 \"code\"（PTA 编程题），总分严格 100；除非补充说明要求纯编程。"
+                f"前 1–2 题可设为 \"short\"（{'C/C++ 程序阅读、指针/数组/复杂度辨析' if is_c else '读程序写结果、切片/深浅拷贝、可变与不可变对象参数传递/可变默认参数/LEGB 作用域、lambda/map/filter 与内置函数(enumerate/sorted/zip/all/any/isinstance)、简单递归追踪、类属性与实例属性易错辨析（严格限定在学生指定考点内，不得超纲）'}），其余设为 \"code\"（PTA 编程题），总分严格 100；除非补充说明要求纯编程。"
                 if q_count >= 3
                 else "可全部设为 \"code\"（PTA 编程题），或 1 题 \"short\" + 1 题 \"code\"，总分严格 100。"
             )
@@ -1946,14 +2194,18 @@ def build_generate_prompt(body: dict[str, Any]) -> list[dict[str, Any]]:
         lang_rule = (
             "    2. C 语言用标准 <stdio.h>，C++ 用 <iostream>（可在 question 对象加上 \"language\": \"c\" 或 \"cpp\"）；若为函数接口题可提供 starterCode 与 judgeCode（用 /* STUDENT_CODE */ 占位）；\n"
             if is_c
-            else "    2. 禁止出现 import sys / sys.stdin.read() / if __name__ == '__main__': main() 这类竞赛样板，直接用普通 input() 和 print()，starterCode 必须留空字符串 \"\"（除非题目明确是函数补全题）；\n"
+            else (
+                "    2. 禁止出现 import sys / sys.stdin.read() / if __name__ == '__main__': main() 这类竞赛样板，直接用普通 input() 和 print()，starterCode 必须留空字符串 \"\"（除非题目明确是函数补全题）；\n"
+                "    3. 严格按学生指定的「重点考察考点」命题，禁止超纲：若考点仅限基础语法与复合数据类型，则不要出自定义类、文件读写或复杂函数接口；若考点包含函数（含 4 类参数、return 多值、lambda/map/filter、enumerate/sorted/zip/all/any/isinstance、简单递归）或类与对象，可命制对应的函数接口/调用题、简单递归题或 class 实现与对象操作题（如 __init__、方法、对象列表排序/统计），且均通过标准 input()/print() 验证；\n"
+            )
         )
+        tc_num = 3 if is_c else 4
         extra = (
             f"{mix_note}\n"
             "  * 对于 \"code\" 编程题：\n"
             "    1. prompt 必须按【题目描述】【输入格式】【输出格式】【输入样例】【输出样例】五段清晰写出，绝不能写“输入输出示例见 testCases”；\n"
             f"{lang_rule}"
-            "    3. 给出 2–3 组精确 testCases（字符串），且第 1 组必须与 prompt 中的【输入样例】【输出样例】完全一致。\n"
+            f"    {tc_num}. 给出 2–3 组精确 testCases（字符串），且第 1 组必须与 prompt 中的【输入样例】【输出样例】完全一致。\n"
             "  * 对于 \"short\" 题：testCases 设为空数组 []，starterCode 设为 \"\"。"
         )
     elif subject == "calc" or kind == "math":
@@ -2406,6 +2658,7 @@ class MobileUploadManager:
         self.paper_title: str = ""
         self.targets: list[dict[str, str]] = []
         self.photos: list[dict[str, Any]] = []
+        self.acknowledged = 0
 
     @staticmethod
     def lan_ips() -> list[str]:
@@ -2442,6 +2695,25 @@ class MobileUploadManager:
                 return
             self._stop_locked()
 
+    def _active_locked(self, token: str) -> bool:
+        return bool(self.server and self.token and time.time() <= self.expires_at and secrets.compare_digest(token, self.token))
+
+    def receipt(self, token: str, through: int | None = None) -> dict[str, Any]:
+        with self.lock:
+            active = self._active_locked(token)
+            if active and through is not None:
+                self.acknowledged = max(self.acknowledged, min(len(self.photos), through))
+            return {"ok": True, "active": active, "received": self.acknowledged if active else 0}
+
+    def finish(self, token: str) -> bool:
+        with self.lock:
+            if not self._active_locked(token):
+                return True
+            if self.acknowledged < len(self.photos):
+                return False
+            self._stop_locked()
+            return True
+
     def start(self, paper_title: str, targets: list[dict[str, str]]) -> dict[str, Any]:
         manager = self
 
@@ -2459,9 +2731,7 @@ class MobileUploadManager:
 
             def _valid_token(self, req_token: str) -> bool:
                 with manager.lock:
-                    if not manager.server or not manager.token or time.time() > manager.expires_at:
-                        return False
-                    return secrets.compare_digest(req_token, manager.token)
+                    return manager._active_locked(req_token)
 
             def do_GET(self) -> None:
                 parsed = urllib.parse.urlparse(self.path)
@@ -2469,6 +2739,10 @@ class MobileUploadManager:
                     self._send(404, b"Not found", "text/plain; charset=utf-8")
                     return
                 req_token = parsed.path[3:].strip("/")
+                if "receipt" in urllib.parse.parse_qs(parsed.query):
+                    data = json.dumps(manager.receipt(req_token)).encode("utf-8")
+                    self._send(200, data, "application/json; charset=utf-8")
+                    return
                 if not self._valid_token(req_token):
                     self._send(404, "传图通道已过期或已关闭，请在电脑端重新打开二维码。".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -2480,38 +2754,60 @@ class MobileUploadManager:
                     )
                 page = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>手机传答题照 · ZJU 学习工作台</title>
-<style>body{{font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:18px;background:#f7f8fa;color:#111827}}
+<style>[hidden]{{display:none!important}}body{{font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:18px;background:#f7f8fa;color:#111827}}
 .card{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px}}h1{{font-size:17px;margin:0 0 6px}}
 .sub{{font-size:13px;color:#6b7280;margin:0 0 14px}}select,label.btn,button.send{{display:block;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;font-size:15px;border:none}}
 select{{border:1px solid #d1d5db;background:#fff;margin-bottom:10px}}label.btn{{background:#eef2ff;color:#1d4ed8;text-align:center;font-weight:600;cursor:pointer;border:1px solid #c7d2fe}}
-button.send{{background:#2557d6;color:#fff;font-weight:600;margin-top:12px;cursor:pointer}}button.send:disabled{{opacity:.5;cursor:not-allowed}}
+button.send{{position:sticky;bottom:env(safe-area-inset-bottom,0px);z-index:2;min-height:44px;background:#2557d6;color:#fff;font-weight:600;margin-top:12px;cursor:pointer}}button.send:disabled{{opacity:.5;cursor:not-allowed}}
 #log{{margin-top:12px;font-size:13px;line-height:1.6}}#thumbs{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}
-.item{{border:1px solid #e5e7eb;border-radius:8px;padding:5px;background:#f9fafb;width:106px;text-align:center}}
+.item{{box-sizing:border-box;flex:1 1 140px;min-width:0;max-width:100%;border:1px solid #e5e7eb;border-radius:8px;padding:7px;background:#f9fafb;text-align:center}}
 .item img{{width:94px;height:94px;object-fit:contain;display:block;margin:0 auto 4px;background:#fff;border-radius:4px}}
 .mtag{{font-size:11px;color:#1d4ed8;margin-bottom:3px;font-weight:600}}
-.mini{{font-size:12px;padding:3px 5px;border:1px solid #d1d5db;background:#fff;border-radius:6px;margin:1px;cursor:pointer}}
-#cropModal{{position:fixed;inset:0;background:rgba(15,23,42,.92);z-index:99;display:none;flex-direction:column;padding:12px;box-sizing:border-box}}
-#cropModal.open{{display:flex}}.crop-head{{display:flex;justify-content:space-between;align-items:center;color:#fff;margin-bottom:8px;gap:8px;flex-wrap:wrap}}
+.mini{{min-height:44px;min-width:44px;font-size:13px;padding:6px;border:1px solid #d1d5db;background:#fff;border-radius:7px;margin:0;cursor:pointer}}
+.mini:disabled{{opacity:.5}}
+.phone-photo-actions{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}}
+.phone-photo-actions button{{min-width:0}}
+.crop-controls{{display:flex;align-items:center;gap:5px;flex-wrap:wrap}}
+#cropScanMode{{width:auto;min-height:44px;margin:0;padding:5px 7px}}
+html:has(#cropModal[open]){{overflow:hidden;overscroll-behavior:none}}
+#cropModal{{position:fixed;inset:0;width:100%;max-width:100%;height:100vh;height:100dvh;max-height:100%;margin:0;border:0;background:#152033;display:none;flex-direction:column;padding:12px;box-sizing:border-box}}
+#cropModal[open]{{display:flex}}#cropModal::backdrop{{background:#142033}}.crop-head{{display:flex;justify-content:space-between;align-items:center;color:#fff;margin-bottom:8px;gap:8px;flex-wrap:wrap}}
 .crop-stage{{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;user-select:none}}
 #cropCanvas{{max-width:100%;max-height:100%;display:block;border-radius:4px}}#cropSvg{{position:absolute;inset:0;width:100%;height:100%;touch-action:none}}
 .crop-bar{{display:flex;gap:8px;margin-top:10px}}.crop-bar button{{flex:1;padding:11px;border-radius:9px;border:none;font-size:14px;font-weight:600;cursor:pointer}}
-.c-sec{{background:#334155;color:#fff}}.c-pri{{background:#2563eb;color:#fff}}</style></head>
+.c-sec{{background:#334155;color:#fff}}.c-pri{{background:#2563eb;color:#fff}}
+:root{{color-scheme:light;--phone-bg:#f7f8fa;--phone-surface:#fff;--phone-panel:#f2f4f7;--phone-text:#111827;--phone-secondary:#4b5563;--phone-border:#818c9c;--phone-accent:#2557d6}}
+@media(prefers-color-scheme:dark){{
+  :root{{color-scheme:dark;--phone-bg:#0d1117;--phone-surface:#131922;--phone-panel:#19212c;--phone-text:#e6edf3;--phone-secondary:#a7b2c3;--phone-border:#697b93;--phone-accent:#60a5fa}}
+}}
+body{{background:var(--phone-bg);color:var(--phone-text)}}
+.card,.item img{{background:var(--phone-surface)}}
+.card,.item,.mini,select,label.btn{{border-color:var(--phone-border)}}
+.item{{background:var(--phone-panel)}}
+.sub,#log,#receiptStatus{{color:var(--phone-secondary)}}
+#receiptStatus{{font-size:13px;line-height:1.6;margin-top:6px}}
+.mtag{{color:var(--phone-accent);overflow-wrap:anywhere}}
+.mini,select,label.btn{{background:var(--phone-surface);color:var(--phone-text)}}
+button.send,.c-pri{{background:var(--phone-text);color:var(--phone-bg)}}
+button:focus-visible,select:focus-visible,label.btn:focus-within{{outline:2px solid var(--phone-accent);outline-offset:2px}}
+</style></head>
 <body><div class="card"><h1>传答题照片到电脑</h1><p class="sub">{title_esc}</p>
-<label style="font-size:13px;color:#4b5563;display:block;margin-bottom:4px">上传位置</label><select id="t">{opts}</select>
-<label style="font-size:13px;color:#4b5563;display:block;margin-bottom:4px">文档扫描效果（防阴影白底，不增加 AI Token）</label>
-<select id="scanMode"><option value="color" selected>一键智能扫描（自动去背透/去阴影，推荐）</option><option value="bw">黑白扫描（高对比）</option><option value="original">保持原图</option></select>
-<label class="btn">拍照或从相册选图（可多选）<input id="f" type="file" accept="image/*" multiple hidden></label>
+<label style="font-size:13px;color:var(--phone-secondary);display:block;margin-bottom:4px">上传位置</label><select id="t">{opts}</select>
+<label style="font-size:13px;color:var(--phone-secondary);display:block;margin-bottom:4px">扫描增强</label>
+<select id="scanMode"><option value="color" selected>彩色扫描（自动减淡阴影）</option><option value="bw">黑白扫描</option><option value="original">保留原片色彩</option></select>
+<label class="btn">拍照或从相册选图（可多选）<input id="f" type="file" accept="image/*" multiple hidden disabled></label>
+<p class="sub" id="phoneLimit">每次扫码最多传 25 张。选图时会记录该组的上传位置。</p>
 <div id="thumbs"></div>
 <button id="sendBtn" class="send" type="button" hidden>确认上传到电脑</button>
-<div id="log">选好图片后会自动识别纸边与场景并扫描增强，可点「裁切」微调四角，再点确认上传。</div></div>
-<div id="cropModal"><div class="crop-head"><strong id="cropHeadTitle">拖动四角框选答题纸并拉正</strong><div><button id="cropAuto" type="button" class="mini">一键找边</button><button id="cropReset" type="button" class="mini">重置四角</button></div></div>
+<div id="log" role="status">正在初始化传图…</div><div id="receiptStatus" role="status"></div></div>
+<dialog id="cropModal" aria-labelledby="cropHeadTitle"><div class="crop-head"><strong id="cropHeadTitle">拖动四角框选答题纸并拉正</strong><div class="crop-controls"><button id="cropAuto" type="button" class="mini">一键找边</button><button id="cropReset" type="button" class="mini">重置四角</button><button id="cropRotateLeft" type="button" class="mini">左转</button><button id="cropRotateRight" type="button" class="mini">右转</button><button id="cropOriginal" type="button" class="mini">查看原片</button><button id="cropUseOriginal" type="button" class="mini">恢复原片</button><select id="cropScanMode" aria-label="扫描模式"><option value="original">保留色彩</option><option value="color">彩色扫描</option><option value="bw">黑白扫描</option></select></div></div>
 <div class="crop-stage" id="cropStage"><canvas id="cropCanvas"></canvas><svg id="cropSvg"></svg></div>
-<div class="crop-bar"><button id="cropCancel" type="button" class="c-sec">取消</button><button id="cropApply" type="button" class="c-pri">确认裁切拉正</button></div></div>
+<div class="crop-bar"><button id="cropCancel" type="button" class="c-sec">取消</button><button id="cropApply" type="button" class="c-pri">应用照片编辑</button></div></dialog>
 <script>
 const f=document.getElementById('f'),t=document.getElementById('t'),scanSel=document.getElementById('scanMode'),log=document.getElementById('log'),thumbs=document.getElementById('thumbs'),sendBtn=document.getElementById('sendBtn');
 const cropModal=document.getElementById('cropModal'),cropCanvas=document.getElementById('cropCanvas'),cropSvg=document.getElementById('cropSvg'),cropStage=document.getElementById('cropStage'),cropHeadTitle=document.getElementById('cropHeadTitle');
-const MODE_NAMES={{color:'彩扫',bw:'黑白',original:'原图'}},MODE_ORDER=['color','bw','original'];
-let staged=[],cropIdx=-1,cropQuad=[[0,0],[1,0],[1,1],[0,1]],dragCorner=-1,cropBase=null;
+const MODE_NAMES={{color:'彩色扫描',bw:'黑白扫描',original:'原片色彩'}};
+let staged=[],sending=false,processing=false,photoSequence=0,cropIdx=-1,cropRot=0,cropCompare=false,cropRenderVersion=0,cropQuad=[[0,0],[1,0],[1,1],[0,1]],dragCorner=-1,cropBase=null;
 function defQuad(){{return [[0,0],[1,0],[1,1],[0,1]];}}
 function isFullQuad(q){{return !q||q.every((p,i)=>Math.abs(p[0]-[0,1,1,0][i])<0.005&&Math.abs(p[1]-[0,0,1,1][i])<0.005);}}
 function solveHomography(dw,dh,sq){{
@@ -2705,14 +3001,14 @@ let __scanWorker=null,__scanWorkerSeq=0;const __scanWorkerPending=new Map();
 function __getScanWorker(){{
   if(__scanWorker||typeof Worker==='undefined'||typeof Blob==='undefined')return __scanWorker;
   try{{
-    const code='const __core=('+__createScanCore.toString()+')();\n'+
-      'self.onmessage=function(e){{\n'+
-      '  const d=e.data;\n'+
-      '  try{{\n'+
-      '    const rgba=new Uint8ClampedArray(d.buf);\n'+
-      '    if(d.op===\"quad\"){{const res=__core.autoDetectQuadRGBA(rgba,d.w,d.h);self.postMessage({{id:d.id,ok:true,quad:res.quad,found:res.found}});}}\n'+
-      '    else{{const prof=__core.applyScanRGBA(rgba,d.w,d.h,d.mode);self.postMessage({{id:d.id,ok:true,buf:d.buf,prof}},[d.buf]);}}\n'+
-      '  }}catch(err){{self.postMessage({{id:d.id,ok:false,err:String(err)}});}}\n'+
+    const code='const __core=('+__createScanCore.toString()+')();\\n'+
+      'self.onmessage=function(e){{\\n'+
+      '  const d=e.data;\\n'+
+      '  try{{\\n'+
+      '    const rgba=new Uint8ClampedArray(d.buf);\\n'+
+      '    if(d.op===\"quad\"){{const res=__core.autoDetectQuadRGBA(rgba,d.w,d.h);self.postMessage({{id:d.id,ok:true,quad:res.quad,found:res.found}});}}\\n'+
+      '    else{{const prof=__core.applyScanRGBA(rgba,d.w,d.h,d.mode);self.postMessage({{id:d.id,ok:true,buf:d.buf,prof}},[d.buf]);}}\\n'+
+      '  }}catch(err){{self.postMessage({{id:d.id,ok:false,err:String(err)}});}}\\n'+
       '}};';
     __scanWorker=new Worker(URL.createObjectURL(new Blob([code],{{type:'application/javascript'}})));
     __scanWorker.onmessage=e=>{{const h=__scanWorkerPending.get(e.data.id);if(!h)return;__scanWorkerPending.delete(e.data.id);if(e.data.ok)h.res(e.data);else h.rej(new Error(e.data.err||'Worker failed'));}};
@@ -2796,21 +3092,68 @@ async function rerenderItem(it,autoQuad=false){{
   if(it.url)URL.revokeObjectURL(it.url);
   it.blob=res.blob;it.label=res.label;it.url=URL.createObjectURL(res.blob);
 }}
+function rotatePhoneQuad(quad,steps){{
+  let points=quad;
+  for(let turn=(steps+4)%4;turn>0;turn--){{
+    const [tl,tr,br,bl]=points.map(([x,y])=>[1-y,x]);
+    points=[bl,tl,tr,br];
+  }}
+  return points;
+}}
 function drawCropSvg(){{
+  if(cropCompare){{cropSvg.replaceChildren();return;}}
   const rect=cropCanvas.getBoundingClientRect(),st=cropStage.getBoundingClientRect();
   const ox=rect.left-st.left,oy=rect.top-st.top,rw=rect.width,rh=rect.height;
   const pts=cropQuad.map(p=>[ox+p[0]*rw,oy+p[1]*rh]);
   cropSvg.innerHTML='<polygon points="'+pts.map(p=>p.join(',')).join(' ')+'" fill="rgba(37,99,235,0.12)" stroke="#3b82f6" stroke-width="2.5" />'+
     pts.map((p,i)=>'<circle data-c="'+i+'" cx="'+p[0]+'" cy="'+p[1]+'" r="15" fill="#2563eb" stroke="#fff" stroke-width="3" style="cursor:grab" />').join('');
 }}
-async function openCrop(idx){{
-  cropIdx=idx;const it=staged[idx];cropQuad=it.quad.map(p=>[...p]);cropHeadTitle.textContent='拖动四角框选答题纸并拉正';
-  cropBase=await renderRotBase(it.origUrl,it.rot);
-  cropCanvas.width=cropBase.width;cropCanvas.height=cropBase.height;
-  cropCanvas.getContext('2d').drawImage(cropBase,0,0);
-  cropModal.classList.add('open');
-  requestAnimationFrame(drawCropSvg);
+const cropScanMode=document.getElementById('cropScanMode');
+async function paintCrop(){{
+  const item=staged[cropIdx];
+  if(!item)return;
+  const version=++cropRenderVersion;
+  const caption=cropCompare?'正在读取相机原片…':'正在生成裁切预览…';
+  cropHeadTitle.textContent=caption;
+  try{{
+    const base=await renderRotBase(item.origUrl,cropCompare?0:cropRot);
+    if(version!==cropRenderVersion||staged[cropIdx]!==item)return;
+    cropBase=base;
+    cropCanvas.width=base.width;cropCanvas.height=base.height;
+    cropCanvas.getContext('2d').drawImage(base,0,0);
+    cropHeadTitle.textContent=cropCompare?'相机原片':'拖动四角框选答题纸';
+    requestAnimationFrame(drawCropSvg);
+  }}catch(_error){{cropHeadTitle.textContent='预览未能生成，之前照片仍可使用。';}}
 }}
+async function openCrop(idx){{
+  const item=staged[idx];
+  if(!item)return;
+  cropIdx=idx;cropRot=item.rot;cropCompare=false;cropQuad=item.quad.map(point=>[...point]);cropScanMode.value=item.mode;
+  document.getElementById('cropOriginal').textContent='查看原片';
+  if(!cropModal.open)cropModal.showModal();
+  await paintCrop();
+}}
+function rotateCrop(steps){{
+  cropRot=(cropRot+steps+4)%4;cropQuad=rotatePhoneQuad(cropQuad,steps);
+  cropCompare=false;document.getElementById('cropOriginal').textContent='查看原片';
+  paintCrop();
+}}
+document.getElementById('cropRotateLeft').onclick=()=>rotateCrop(-1);
+document.getElementById('cropRotateRight').onclick=()=>rotateCrop(1);
+document.getElementById('cropOriginal').onclick=()=>{{
+  cropCompare=!cropCompare;
+  document.getElementById('cropOriginal').textContent=cropCompare?'返回裁切':'查看原片';
+  paintCrop();
+}};
+document.getElementById('cropUseOriginal').onclick=()=>{{
+  cropRot=0;cropQuad=defQuad();cropScanMode.value='original';cropCompare=false;
+  document.getElementById('cropOriginal').textContent='查看原片';
+  paintCrop();
+}};
+cropModal.addEventListener('close',()=>{{
+  if(cropModal.open)return;
+  cropIdx=-1;cropBase=null;cropRenderVersion++;
+}});
 cropSvg.addEventListener('pointerdown',e=>{{
   const c=e.target.closest('[data-c]');if(!c)return;
   dragCorner=Number(c.dataset.c);cropSvg.setPointerCapture(e.pointerId);e.preventDefault();
@@ -2824,65 +3167,165 @@ cropSvg.addEventListener('pointermove',e=>{{
 cropSvg.addEventListener('pointerup',()=>{{dragCorner=-1;}});
 cropSvg.addEventListener('pointercancel',()=>{{dragCorner=-1;}});
 document.getElementById('cropAuto').onclick=async()=>{{
-  if(!cropBase)return;const det=await autoDetectDocQuadAsync(cropBase);cropQuad=det.quad.map(p=>[...p]);drawCropSvg();
+  if(!cropBase||cropCompare)return;cropHeadTitle.textContent='正在识别纸张边缘…';const det=await autoDetectDocQuadAsync(cropBase);cropQuad=det.quad.map(p=>[...p]);drawCropSvg();
   cropHeadTitle.textContent=det.found?'已自动定位纸张四角，可微调后确认':'画面已贴边，保持全图范围';
 }};
 document.getElementById('cropReset').onclick=()=>{{cropQuad=defQuad();drawCropSvg();cropHeadTitle.textContent='已重置为全图范围';}};
-document.getElementById('cropCancel').onclick=()=>{{cropModal.classList.remove('open');cropIdx=-1;}};
+document.getElementById('cropCancel').onclick=()=>cropModal.close();
 document.getElementById('cropApply').onclick=async()=>{{
   if(cropIdx<0)return;
-  const it=staged[cropIdx];it.quad=cropQuad.map(p=>[...p]);
-  cropModal.classList.remove('open');log.textContent='正在裁切拉正并扫描…';
-  await rerenderItem(it,false);draw();log.textContent='已更新裁切扫描结果（'+it.label+'）。';cropIdx=-1;
+  const it=staged[cropIdx];
+  const before={{rot:it.rot,quad:it.quad,mode:it.mode}};
+  it.quad=cropQuad.map(p=>[...p]);it.rot=cropRot;it.mode=cropScanMode.value;
+  cropModal.close();cropIdx=-1;log.textContent='正在裁切与扫描…';
+  processing=true;f.disabled=true;draw();
+  try{{await rerenderItem(it,false);log.textContent='已应用照片编辑。';}}
+  catch(_error){{Object.assign(it,before);log.textContent='处理失败，之前版本已保留。可以重试。';}}
+  finally{{
+    processing=false;f.disabled=false;draw();
+    thumbs.querySelector('[data-edit-photo="'+it.photoId+'"]')?.focus();
+  }}
 }};
 function draw(){{
   thumbs.innerHTML='';
   staged.forEach((it,idx)=>{{
     const box=document.createElement('div');box.className='item';
     const im=document.createElement('img');im.src=it.url;box.appendChild(im);
-    const tg=document.createElement('div');tg.className='mtag';tg.textContent=(it.mode==='original'?'原图':(it.label||MODE_NAMES[it.mode]))+(isFullQuad(it.quad)?'':' · 已裁');box.appendChild(tg);
-    const cb=document.createElement('button');cb.type='button';cb.className='mini';cb.textContent='裁切';cb.title='裁切拉正';
+    const position=document.createElement('div');position.className='mtag';
+    position.textContent='第 '+(idx+1)+' 张 · '+it.targetLabel;
+    box.appendChild(position);
+    const tg=document.createElement('div');tg.className='mtag';tg.textContent=(it.mode==='original'?'原片色彩':(it.label||MODE_NAMES[it.mode]))+(isFullQuad(it.quad)?'':' · 已裁');box.appendChild(tg);
+    const cb=document.createElement('button');cb.type='button';cb.className='mini';cb.textContent='编辑';cb.title='裁切与旋转照片';
+    cb.dataset.editPhoto=it.photoId;
     cb.onclick=()=>openCrop(idx);
-    const mb=document.createElement('button');mb.type='button';mb.className='mini';mb.textContent='扫描';mb.title='切换扫描效果';
-    mb.onclick=async()=>{{it.mode=MODE_ORDER[(MODE_ORDER.indexOf(it.mode)+1)%MODE_ORDER.length];log.textContent='正在切换为'+MODE_NAMES[it.mode]+'…';await rerenderItem(it,false);draw();log.textContent='已切换为'+(it.mode==='original'?'原图':it.label)+'。';}};
-    const rb=document.createElement('button');rb.type='button';rb.className='mini';rb.textContent='旋转';rb.title='旋转90°';
-    rb.onclick=async()=>{{it.rot=(it.rot+1)%4;it.quad=defQuad();await rerenderItem(it,it.mode!=='original');draw();}};
-    const db=document.createElement('button');db.type='button';db.className='mini';db.textContent='×';
+    const db=document.createElement('button');db.type='button';db.className='mini';db.textContent='移除';
     db.onclick=()=>{{URL.revokeObjectURL(it.url);URL.revokeObjectURL(it.origUrl);staged.splice(idx,1);draw();}};
-    box.appendChild(cb);box.appendChild(mb);box.appendChild(rb);box.appendChild(db);thumbs.appendChild(box);
+    const move=(step,label)=>{{
+      const button=document.createElement('button');
+      button.type='button';button.className='mini';button.textContent=label;
+      button.disabled=sending||processing||!staged[idx+step];
+      button.onclick=()=>{{
+        [staged[idx],staged[idx+step]]=[staged[idx+step],staged[idx]];
+        draw();
+      }};
+      return button;
+    }};
+    db.setAttribute('aria-label','移除第 '+(idx+1)+' 张');
+    for(const button of [cb,db])button.disabled=sending||processing;
+    const status=document.createElement('div');status.className='mtag';
+    status.textContent=it.status==='uploaded'?'本机服务已接收':it.status==='sending'?'上传中':it.error||'待上传';
+    const actions=document.createElement('div');actions.className='phone-photo-actions';
+    actions.append(cb,db,move(-1,'前移'),move(1,'后移'));
+    box.append(status,actions);thumbs.appendChild(box);
   }});
-  sendBtn.hidden=!staged.length;
-  sendBtn.textContent='确认上传到电脑（'+staged.length+' 张）';
+  const remaining=staged.filter(it=>it.status!=='uploaded');
+  sendBtn.hidden=!remaining.length&&!sending;
+  sendBtn.disabled=sending||processing||!remaining.length;
+  sendBtn.textContent=sending?'正在上传…':remaining.some(it=>it.error)
+    ?'重试剩余 '+remaining.length+' 张'
+    :'上传 '+remaining.length+' 张';
 }}
 f.addEventListener('change',async()=>{{
-  const files=[...f.files];f.value='';if(!files.length)return;
-  log.textContent='正在一键识别纸边并扫描处理所选图片…';
-  const m=scanSel.value||'color';
-  for(const file of files){{
-    const origUrl=URL.createObjectURL(file);
-    const it={{origUrl,rot:0,mode:m,quad:defQuad(),blob:null,url:'',label:''}};
-    try{{await rerenderItem(it,m!=='original');staged.push(it);}}catch(e){{URL.revokeObjectURL(origUrl);log.textContent='处理失败：'+e.message;}}
-  }}
+  const files=[...f.files];f.value='';
+  if(!files.length||sending||processing)return;
+  const room=Math.max(0,25-highestSent-staged.length);
+  if(!room){{log.textContent='本次扫码已达到 25 张上限。';return;}}
+  const picked=files.slice(0,room);
+  const excess=files.length-picked.length;
+  const failures=[];
+  const m=scanSel.value||'color',target=t.value,targetLabel=t.selectedOptions[0]?.textContent||'作答照片';
+  processing=true;f.disabled=true;
   draw();
-  log.textContent='已一键识别并处理 '+staged.length+' 张，可点「裁切」微调或「扫描」切换模式，确认后上传。';
-}});
-sendBtn.addEventListener('click',async()=>{{
-  if(!staged.length)return;
-  sendBtn.disabled=true;
-  let okCount=0;
-  for(let i=0;i<staged.length;i++){{
-    log.textContent='正在上传第 '+(i+1)+' / '+staged.length+' 张…';
-    try{{
-      const res=await fetch(location.pathname+'?target='+encodeURIComponent(t.value),{{method:'POST',headers:{{'Content-Type':'image/jpeg'}},body:staged[i].blob}});
-      const j=await res.json();
-      if(!res.ok||!j.ok)throw new Error(j.error||'上传失败');
-      okCount++;
-    }}catch(e){{log.textContent='第 '+(i+1)+' 张失败：'+e.message;sendBtn.disabled=false;return;}}
+  try{{
+    for(const [index,file] of picked.entries()){{
+      log.textContent='正在处理第 '+(index+1)+' / '+picked.length+' 张照片…';
+      const origUrl=URL.createObjectURL(file);
+      const photoId='shot_'+Date.now().toString(36)+'_'+(++photoSequence)+'_'+Math.random().toString(36).slice(2,12);
+      const it={{origUrl,photoId,target,targetLabel,status:'pending',error:'',rot:0,mode:m,quad:defQuad(),blob:null,url:'',label:''}};
+      try{{await rerenderItem(it,m!=='original');staged.push(it);}}
+      catch(_error){{URL.revokeObjectURL(origUrl);failures.push(file.name||'第 '+(index+1)+' 张');}}
+    }}
+    log.textContent='已备好 '+staged.length+' 张待上传照片。'
+      +(failures.length?' '+failures.length+' 张无法读取（'+failures.slice(0,4).join('、')+'），请重选。':'')
+      +(excess?' '+excess+' 张超过本次容量。':'');
+  }}finally{{
+    processing=false;f.disabled=false;draw();
   }}
-  staged.forEach(it=>{{URL.revokeObjectURL(it.url);URL.revokeObjectURL(it.origUrl);}});staged=[];draw();
-  log.textContent='已传到电脑（共 '+okCount+' 张），可继续选图或回电脑查看。';
-  sendBtn.disabled=false;
 }});
+const receiptStatus=document.getElementById('receiptStatus');
+let highestSent=0,confirmedThrough=0,receiptTimer=0,checkingReceipt=false;
+function noteUploaded(photoIndex){{
+  highestSent=Math.max(highestSent,Number(photoIndex)||0);
+  if(highestSent>confirmedThrough){{
+    receiptStatus.textContent='已上传到本机服务，正在等待电脑接收…';
+    checkReceipt();
+  }}
+}}
+async function checkReceipt(){{
+  if(checkingReceipt||confirmedThrough>=highestSent)return;
+  clearTimeout(receiptTimer);
+  checkingReceipt=true;
+  let active=true;
+  try{{
+    const res=await fetch(location.pathname+'?receipt=1',{{cache:'no-store'}});
+    const receipt=await res.json();
+    active=receipt.active;
+    if(!active){{
+      receiptStatus.textContent='接收通道已结束。请在电脑查看已接收照片。';
+      return;
+    }}
+    confirmedThrough=Number(receipt.received)||0;
+    receiptStatus.textContent=confirmedThrough>=highestSent
+      ? '电脑已接收本次上传的照片。'
+      : '已上传到本机服务，正在等待电脑接收…';
+  }}catch(_error){{
+    receiptStatus.textContent='正在重新连接电脑，上传确认可能延迟。';
+  }}finally{{
+    checkingReceipt=false;
+    if(active&&confirmedThrough<highestSent)receiptTimer=setTimeout(checkReceipt,1600);
+  }}
+}}
+sendBtn.addEventListener('click',async()=>{{
+  if(!staged.length||sending||processing)return;
+  sending=true;
+  t.disabled=true;f.disabled=true;scanSel.disabled=true;
+  const batch=[...staged];
+  let okCount=0,failed=false;
+  try{{
+    for(const [index,it] of batch.entries()){{
+      it.status='sending';it.error='';
+      draw();
+      log.textContent='正在上传第 '+(index+1)+' / '+batch.length+' 张…';
+      try{{
+        const params=new URLSearchParams({{target:it.target,photoId:it.photoId}});
+        const res=await fetch(location.pathname+'?'+params,{{method:'POST',headers:{{'Content-Type':'image/jpeg'}},body:it.blob}});
+        const result=await res.json();
+        if(!res.ok||!result.ok)throw new Error(result.error||'上传失败');
+        it.status='uploaded';
+        okCount++;
+        noteUploaded(result.index);
+      }}catch(error){{
+        it.status='failed';
+        it.error=error instanceof TypeError?'连接中断，等待重试':error.message;
+        failed=true;
+        break;
+      }}
+    }}
+  }}finally{{
+    for(const it of staged.filter(it=>it.status==='uploaded')){{
+      URL.revokeObjectURL(it.url);
+      URL.revokeObjectURL(it.origUrl);
+    }}
+    staged=staged.filter(it=>it.status!=='uploaded');
+    sending=false;
+    t.disabled=false;f.disabled=false;scanSel.disabled=false;
+    draw();
+    log.textContent=failed?'已上传 '+okCount+' 张，剩余 '+staged.length+' 张可重试。'
+      :'已上传 '+okCount+' 张。可以继续选择照片。';
+  }}
+}});
+f.disabled=false;
+log.textContent='选择照片后会自动扫描。可点「编辑」裁切或旋转，再确认上传。';
 </script></body></html>"""
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
@@ -2906,19 +3349,32 @@ sendBtn.addEventListener('click',async()=>{{
                     ext, _ = detected
                     qs = urllib.parse.parse_qs(parsed.query)
                     target = str((qs.get("target") or ["sheet"])[0])[:80] or "sheet"
+                    client_id = str((qs.get("photoId") or [""])[0])
+                    if client_id and not RECORD_ID.fullmatch(client_id):
+                        raise ValueError("照片编号无效，请重新选择该图")
                     with manager.lock:
-                        if len(manager.photos) >= manager.MAX_PHOTOS:
-                            raise ValueError("单次扫码最多上传 25 张图片")
-                        digest = hashlib.sha256(raw).hexdigest()
-                        safe_name = f"{digest}{ext}"
-                        with DATA_LOCK:
-                            FILES_DIR.mkdir(parents=True, exist_ok=True)
-                            out_path = FILES_DIR / safe_name
-                            if not out_path.exists():
-                                out_path.write_bytes(raw)
-                        url = f"/files/{safe_name}"
-                        manager.photos.append({"url": url, "target": target, "at": int(time.time() * 1000)})
-                    self._send(200, json.dumps({"ok": True, "url": url}).encode("utf-8"), "application/json; charset=utf-8")
+                        if not manager._active_locked(req_token):
+                            raise ValueError("传图通道已关闭或过期")
+                        existing = next(((i, item) for i, item in enumerate(manager.photos, 1)
+                                         if client_id and item.get("clientId") == client_id), None)
+                        if existing:
+                            index, previous = existing
+                            url = previous["url"]
+                        else:
+                            if len(manager.photos) >= manager.MAX_PHOTOS:
+                                raise ValueError("单次扫码最多上传 25 张图片")
+                            digest = hashlib.sha256(raw).hexdigest()
+                            safe_name = f"{digest}{ext}"
+                            with DATA_LOCK:
+                                FILES_DIR.mkdir(parents=True, exist_ok=True)
+                                out_path = FILES_DIR / safe_name
+                                if not out_path.exists():
+                                    out_path.write_bytes(raw)
+                            url = f"/files/{safe_name}"
+                            manager.photos.append({"url": url, "target": target, "clientId": client_id,
+                                                   "at": int(time.time() * 1000)})
+                            index = len(manager.photos)
+                    self._send(200, json.dumps({"ok": True, "url": url, "index": index}).encode("utf-8"), "application/json; charset=utf-8")
                 except Exception as exc:
                     self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
@@ -2932,6 +3388,7 @@ sendBtn.addEventListener('click',async()=>{{
             self.paper_title = paper_title
             self.targets = targets or [{"id": "sheet", "label": "整张答题卡"}]
             self.photos = []
+            self.acknowledged = 0
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             token_snap = self.token
             threading.Timer(self.TTL_SEC + 2, lambda: self.stop(token_snap)).start()
@@ -2945,7 +3402,7 @@ sendBtn.addEventListener('click',async()=>{{
 
     def poll(self, token: str, since: int) -> dict[str, Any]:
         with self.lock:
-            active = bool(self.server and self.token and time.time() <= self.expires_at and secrets.compare_digest(token, self.token))
+            active = self._active_locked(token)
             if not active:
                 return {"ok": True, "active": False, "photos": [], "total": 0}
             return {
@@ -3138,12 +3595,17 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     "baseUrl": cfg.get("baseUrl", ""),
                     "textModel": cfg.get("textModel", ""),
                     "visionModel": cfg.get("visionModel", ""),
+                    "visionBaseUrl": cfg.get("visionBaseUrl", ""),
+                    "hasVisionKey": bool(cfg.get("visionApiKey")),
                     "cachedModels": cfg.get("cachedModels", []),
+                    "visionCachedModels": cfg.get("visionCachedModels", []),
                     "textTested": cfg.get("textTested", False),
                     "visionTested": cfg.get("visionTested", False),
                     "pdfRaster": pymupdf is not None,
                     "compilers": {"c": bool(shutil.which("gcc")), "cpp": bool(shutil.which("g++"))},
                     "protocol": 2,
+                    "version": APP_VERSION,
+                    "repo": GITHUB_REPO,
                     "instance": instance_id(),
                     "serverHash": SERVER_FINGERPRINT,
                 },
@@ -3165,9 +3627,13 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     "baseUrl": cfg["baseUrl"],
                     "textModel": cfg["textModel"],
                     "visionModel": cfg["visionModel"],
+                    "visionBaseUrl": cfg["visionBaseUrl"],
                     "hasKey": bool(cfg["apiKey"]),
                     "maskedKey": mask_key(cfg["apiKey"]),
+                    "hasVisionKey": bool(cfg["visionApiKey"]),
+                    "maskedVisionKey": mask_key(cfg["visionApiKey"]),
                     "cachedModels": cfg["cachedModels"],
+                    "visionCachedModels": cfg["visionCachedModels"],
                     "textTested": cfg["textTested"],
                     "visionTested": cfg["visionTested"],
                 },
@@ -3251,6 +3717,22 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True, "mistakes": mistakes})
             return
 
+        if path == "/api/snap/history":
+            with DATA_LOCK:
+                history = read_json_file(SNAP_HISTORY_PATH, [])
+                if not isinstance(history, list):
+                    history = []
+            self._send_json(HTTPStatus.OK, {"ok": True, "history": history})
+            return
+
+        if path == "/api/update/check":
+            try:
+                info = check_github_update()
+                self._send_json(HTTPStatus.OK, info)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
         if path == "/api/mobile-upload/poll":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             token = str((qs.get("token") or [""])[0])
@@ -3293,6 +3775,48 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             recover_result_transaction()
                             previous_dir = restore_backup(manifest, archive)
                 self._send_json(HTTPStatus.OK, {"ok": True, "previousDataDir": previous_dir})
+            except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/update/apply-zip":
+            try:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                no_restart = (qs.get("no_restart") or [""])[0] == "1"
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > MAX_UPDATE_ZIP_BYTES:
+                    raise ValueError("更新包为空或超过 20 MiB 上限。")
+                with tempfile.TemporaryFile() as stream:
+                    remaining = length
+                    while remaining:
+                        chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError("更新包上传中断，请重新选择文件。")
+                        stream.write(chunk)
+                        remaining -= len(chunk)
+                    stream.seek(0)
+                    with zipfile.ZipFile(stream) as archive:
+                        updated_files = apply_update_zip(archive)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "updatedFiles": updated_files, "restarting": not no_restart},
+                )
+                if not no_restart:
+                    port_now = int(self.server.server_address[1])
+                    script_path = str((BASE_DIR / "server.py").resolve())
+
+                    def _spawn_updated() -> None:
+                        kwargs: dict[str, Any] = {"cwd": str(BASE_DIR), "close_fds": True}
+                        if os.name == "nt":
+                            kwargs["creationflags"] = (
+                                getattr(subprocess, "DETACHED_PROCESS", 0)
+                                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                            )
+                        subprocess.Popen(
+                            [sys.executable, script_path, "--port", str(port_now), "--no-browser"],
+                            **kwargs,
+                        )
+
+                    threading.Timer(0.25, _spawn_updated).start()
             except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
@@ -3405,22 +3929,55 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         new_key = old["apiKey"]
                     else:
                         new_key = raw_key
+                    if "visionBaseUrl" in body:
+                        new_vbase = str(body.get("visionBaseUrl") or "").strip()
+                    else:
+                        new_vbase = old["visionBaseUrl"]
+                    if "visionApiKey" in body:
+                        raw_vkey = str(body.get("visionApiKey") or "").strip()
+                        if raw_vkey == "__KEEP__":
+                            if (
+                                new_vbase
+                                and old["visionBaseUrl"]
+                                and normalize_openai_base(new_vbase) != normalize_openai_base(old["visionBaseUrl"])
+                            ):
+                                raise ValueError("更换了视觉接口地址，请重新输入视觉接口的 API Key")
+                            new_vkey = old["visionApiKey"] if new_vbase else ""
+                        else:
+                            new_vkey = raw_vkey if new_vbase else ""
+                    else:
+                        new_vkey = old["visionApiKey"] if new_vbase else ""
                     incoming_models = body.get("cachedModels")
                     cached_models = (
                         [str(m).strip() for m in incoming_models if str(m).strip()]
                         if isinstance(incoming_models, list)
                         else old["cachedModels"]
                     )
+                    incoming_vmodels = body.get("visionCachedModels")
+                    vision_cached_models = (
+                        [str(m).strip() for m in incoming_vmodels if str(m).strip()]
+                        if isinstance(incoming_vmodels, list)
+                        else (old["visionCachedModels"] if new_vbase else [])
+                    )
                     updated = {
                         "baseUrl": new_base,
                         "apiKey": new_key,
                         "textModel": str(body.get("textModel", "")).strip(),
                         "visionModel": str(body.get("visionModel", "")).strip(),
+                        "visionBaseUrl": new_vbase,
+                        "visionApiKey": new_vkey,
                         "cachedModels": cached_models,
+                        "visionCachedModels": vision_cached_models,
                     }
                     same_provider = normalize_openai_base(new_base) == normalize_openai_base(old["baseUrl"]) and new_key == old["apiKey"]
+                    old_eff_v = effective_vision_cfg(old)
+                    new_eff_v = effective_vision_cfg(updated)
+                    same_vision_provider = (
+                        normalize_openai_base(new_eff_v["baseUrl"]) == normalize_openai_base(old_eff_v["baseUrl"])
+                        and new_eff_v["apiKey"] == old_eff_v["apiKey"]
+                    )
                     updated["textTested"] = same_provider and updated["textModel"] == old["textModel"] and old["textTested"]
-                    updated["visionTested"] = same_provider and (
+                    updated["visionTested"] = same_vision_provider and (
                         updated["visionModel"] or updated["textModel"]
                     ) == (old["visionModel"] or old["textModel"]) and old["visionTested"]
                     write_json_file(CONFIG_PATH, updated)
@@ -3430,9 +3987,13 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         "ok": True,
                         "hasKey": bool(updated["apiKey"]),
                         "maskedKey": mask_key(updated["apiKey"]),
+                        "visionBaseUrl": updated["visionBaseUrl"],
+                        "hasVisionKey": bool(updated["visionApiKey"]),
+                        "maskedVisionKey": mask_key(updated["visionApiKey"]),
                         "textModel": updated["textModel"],
                         "visionModel": updated["visionModel"],
                         "cachedModels": updated["cachedModels"],
+                        "visionCachedModels": updated["visionCachedModels"],
                         "textTested": updated["textTested"],
                         "visionTested": updated["visionTested"],
                     },
@@ -3441,26 +4002,38 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
 
             if path == "/api/ai/models":
                 stored = get_ai_config()
-                raw_key = str(body.get("apiKey", "")).strip()
-                target_url = str(body.get("baseUrl") or stored["baseUrl"]).strip()
+                target_kind = str(body.get("target") or "text").strip()
+                if target_kind == "vision":
+                    raw_key = str(body.get("visionApiKey") if "visionApiKey" in body else body.get("apiKey", "")).strip()
+                    target_url = str(body.get("visionBaseUrl") or body.get("baseUrl") or stored["visionBaseUrl"] or stored["baseUrl"]).strip()
+                    ref_url = stored["visionBaseUrl"] if stored["visionBaseUrl"] else stored["baseUrl"]
+                    ref_key = stored["visionApiKey"] if stored["visionBaseUrl"] else stored["apiKey"]
+                else:
+                    raw_key = str(body.get("apiKey", "")).strip()
+                    target_url = str(body.get("baseUrl") or stored["baseUrl"]).strip()
+                    ref_url = stored["baseUrl"]
+                    ref_key = stored["apiKey"]
                 if (
                     raw_key in ("", "__KEEP__")
                     and not _is_local_ai_url(target_url)
-                    and stored["baseUrl"]
-                    and normalize_openai_base(target_url) != normalize_openai_base(stored["baseUrl"])
+                    and ref_url
+                    and normalize_openai_base(target_url) != normalize_openai_base(ref_url)
                 ):
                     raise ValueError("已切换新的 Base URL，请填入新接口的 API Key 后再拉取模型")
                 cfg = {
                     "baseUrl": target_url,
-                    "apiKey": stored["apiKey"] if (not raw_key or raw_key == "__KEEP__") else raw_key,
+                    "apiKey": ref_key if (not raw_key or raw_key == "__KEEP__") else raw_key,
                 }
                 models = fetch_openai_models(cfg)
-                if models and stored["baseUrl"] and normalize_openai_base(target_url) == normalize_openai_base(stored["baseUrl"]):
+                if models and ref_url and normalize_openai_base(target_url) == normalize_openai_base(ref_url):
                     with DATA_LOCK:
                         cur = get_ai_config()
-                        cur["cachedModels"] = models
+                        if target_kind == "vision" and cur["visionBaseUrl"]:
+                            cur["visionCachedModels"] = models
+                        else:
+                            cur["cachedModels"] = models
                         write_json_file(CONFIG_PATH, cur)
-                self._send_json(HTTPStatus.OK, {"ok": True, "models": models})
+                self._send_json(HTTPStatus.OK, {"ok": True, "models": models, "target": target_kind})
                 return
 
             if path in ("/api/run-python", "/api/run-code"):
@@ -3619,11 +4192,13 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             if path == "/api/mistakes":
                 added_count = 0
                 updated_count = 0
+                saved_ids: list[str] = []
                 with DATA_LOCK:
                     mistakes = read_json_file(MISTAKES_PATH, [])
                     if not isinstance(mistakes, list):
                         mistakes = []
                     action = body.get("action")
+                    purge_imgs: list[str] = []
                     if action in ("toggle", "review", "visibility", "update") and body.get("id"):
                         for m in mistakes:
                             if m.get("id") == body["id"]:
@@ -3740,30 +4315,44 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         op = str(body.get("op") or "").strip()
                         if not id_set:
                             raise ValueError("请先勾选要操作的错题。")
-                        for m in mistakes:
-                            if not isinstance(m, dict) or str(m.get("id") or "") not in id_set:
-                                continue
-                            if op == "meta":
-                                if body.get("setTopic"):
-                                    m["topic"] = str(body.get("topic") or "").strip()[:100]
-                                if body.get("setErrorType"):
-                                    m["errorType"] = _normalize_error_type(body.get("errorType"))
-                                updated_count += 1
-                            elif op == "mastered":
-                                flag = bool(body.get("mastered", True))
-                                m["mastered"] = flag
-                                if flag:
-                                    m["dueDate"] = ""
+                        if op == "purge":
+                            kept_m: list[dict[str, Any]] = []
+                            for m in mistakes:
+                                if isinstance(m, dict) and str(m.get("id") or "") in id_set:
+                                    updated_count += 1
+                                    purge_imgs.extend(str(img) for img in (m.get("images") or []))
+                                    purge_imgs.extend(str(img) for img in (m.get("refImages") or []))
+                                    for rev in (m.get("reviews") or []):
+                                        if isinstance(rev, dict):
+                                            purge_imgs.extend(str(img) for img in (rev.get("reviewImages") or []))
                                 else:
-                                    m["resolved"] = False
-                                    m["reviewStreak"] = 0
-                                    m["dueDate"] = (date.today() + timedelta(days=1)).isoformat()
-                                updated_count += 1
-                            elif op == "visibility":
-                                m["hidden"] = bool(body.get("hidden", True))
-                                updated_count += 1
-                            else:
-                                raise ValueError(f"不支持的批量错题操作：{op}")
+                                    kept_m.append(m)
+                            mistakes = kept_m
+                        else:
+                            for m in mistakes:
+                                if not isinstance(m, dict) or str(m.get("id") or "") not in id_set:
+                                    continue
+                                if op == "meta":
+                                    if body.get("setTopic"):
+                                        m["topic"] = str(body.get("topic") or "").strip()[:100]
+                                    if body.get("setErrorType"):
+                                        m["errorType"] = _normalize_error_type(body.get("errorType"))
+                                    updated_count += 1
+                                elif op == "mastered":
+                                    flag = bool(body.get("mastered", True))
+                                    m["mastered"] = flag
+                                    if flag:
+                                        m["dueDate"] = ""
+                                    else:
+                                        m["resolved"] = False
+                                        m["reviewStreak"] = 0
+                                        m["dueDate"] = (date.today() + timedelta(days=1)).isoformat()
+                                    updated_count += 1
+                                elif op == "visibility":
+                                    m["hidden"] = bool(body.get("hidden", True))
+                                    updated_count += 1
+                                else:
+                                    raise ValueError(f"不支持的批量错题操作：{op}")
                     elif action:
                         raise ValueError(f"不支持的错题操作：{action}")
                     else:
@@ -3813,6 +4402,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                                 if "note" in item:
                                     existing["note"] = str(item.get("note") or "").strip()[:4000]
                                 updated_count += 1
+                                saved_ids.append(existing["id"])
                             else:
                                 mistakes.insert(
                                     0,
@@ -3841,8 +4431,12 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                                     },
                                 )
                                 added_count += 1
+                                saved_ids.append(mistakes[0]["id"])
                     write_json_file(MISTAKES_PATH, mistakes)
-                self._send_json(HTTPStatus.OK, {"ok": True, "mistakes": mistakes, "addedCount": added_count, "updatedCount": updated_count})
+                    if purge_imgs:
+                        _cleanup_unreferenced_files(purge_imgs, mistakes=mistakes)
+                self._send_json(HTTPStatus.OK, {"ok": True, "mistakes": mistakes, "addedCount": added_count,
+                                                "updatedCount": updated_count, "savedIds": list(dict.fromkeys(saved_ids))})
                 return
 
             if path == "/api/mobile-upload/start":
@@ -3855,9 +4449,19 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, res)
                 return
 
+            if path == "/api/mobile-upload/ack":
+                result = MOBILE_UPLOAD.receipt(str(body.get("token") or ""), int(body.get("through") or 0))
+                self._send_json(HTTPStatus.OK, result)
+                return
+
             if path == "/api/mobile-upload/stop":
-                MOBILE_UPLOAD.stop(str(body.get("token") or "") or None)
-                self._send_json(HTTPStatus.OK, {"ok": True})
+                token = str(body.get("token") or "")
+                if body.get("drain"):
+                    finished = MOBILE_UPLOAD.finish(token)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "finished": finished})
+                else:
+                    MOBILE_UPLOAD.stop(token or None)
+                    self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
             if path == "/api/papers/from-mistakes":
@@ -3992,11 +4596,12 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 if has_images and not cfg["visionTested"]:
                     raise ValueError("包含图片，请先在 AI 设置中通过图片能力测试。")
                 model = cfg["visionModel"] if (has_images and cfg["visionModel"]) else cfg["textModel"]
+                ai_cfg = effective_vision_cfg(cfg) if has_images else cfg
                 msgs = [
                     {"role": "system", "content": "你是严谨的浙江大学课程助教，请只输出合法 JSON。"},
                     {"role": "user", "content": parts if has_images else parts[0]["text"]},
                 ]
-                reply = call_openai_compat(cfg, model, msgs, temperature=0.2)
+                reply = call_openai_compat(ai_cfg, model, msgs, temperature=0.2)
                 parsed = strip_thinking_and_extract_json(reply)
                 verdict = str(parsed.get("verdict") or "partial")
                 if verdict not in ("correct", "partial", "wrong"):
@@ -4012,6 +4617,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
 
             if path == "/api/ai/test":
                 stored = get_ai_config()
+                modality = str(body.get("modality", "text"))
                 raw_key = str(body.get("apiKey", "")).strip()
                 target_url = str(body.get("baseUrl") or stored["baseUrl"]).strip()
                 if (
@@ -4020,14 +4626,35 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     and stored["baseUrl"]
                     and normalize_openai_base(target_url) != normalize_openai_base(stored["baseUrl"])
                 ):
-                    raise ValueError("已切换新的 Base URL，请填入新接口的 API Key 后再测试")
+                    if modality != "image" or not str(body.get("visionBaseUrl") or "").strip():
+                        raise ValueError("已切换新的 Base URL，请填入新接口的 API Key 后再测试")
+                resolved_text_key = stored["apiKey"] if (not raw_key or raw_key == "__KEEP__") else raw_key
+
+                if "visionBaseUrl" in body:
+                    target_vurl = str(body.get("visionBaseUrl") or "").strip()
+                else:
+                    target_vurl = stored["visionBaseUrl"] if not body.get("baseUrl") else ""
+                raw_vkey = str(body.get("visionApiKey", "")).strip()
+                if target_vurl:
+                    if (
+                        raw_vkey in ("", "__KEEP__")
+                        and not _is_local_ai_url(target_vurl)
+                        and stored["visionBaseUrl"]
+                        and normalize_openai_base(target_vurl) != normalize_openai_base(stored["visionBaseUrl"])
+                    ):
+                        raise ValueError("已切换新的视觉接口地址，请填入视觉接口的 API Key 后再测试")
+                    resolved_vkey = stored["visionApiKey"] if (not raw_vkey or raw_vkey == "__KEEP__") else raw_vkey
+                else:
+                    resolved_vkey = ""
+
                 cfg = {
                     "baseUrl": target_url,
-                    "apiKey": stored["apiKey"] if (not raw_key or raw_key == "__KEEP__") else raw_key,
+                    "apiKey": resolved_text_key,
+                    "visionBaseUrl": target_vurl,
+                    "visionApiKey": resolved_vkey,
                     "textModel": str(body.get("textModel") or stored["textModel"]).strip(),
                     "visionModel": str(body.get("visionModel", stored["visionModel"])).strip(),
                 }
-                modality = str(body.get("modality", "text"))
                 if modality == "image":
                     # Fixed 2×2 red PNG. Connection testing never reads student attachments.
                     red_png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg=="
@@ -4036,11 +4663,13 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         {"type": "image_url", "image_url": {"url": "data:image/png;base64," + red_png}},
                     ]
                     model = cfg["visionModel"] or cfg["textModel"]
+                    call_cfg = effective_vision_cfg(cfg)
                 else:
                     message = "请只回复 OK"
                     model = cfg["textModel"]
+                    call_cfg = cfg
                 reply = call_openai_compat(
-                    cfg,
+                    call_cfg,
                     model,
                     [{"role": "user", "content": message}],
                     temperature=0,
@@ -4052,31 +4681,52 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 auto_save = bool(body.get("autoSave"))
                 saved_ok = False
                 incoming_models = body.get("cachedModels")
+                incoming_vmodels = body.get("visionCachedModels")
                 with DATA_LOCK:
                     current = get_ai_config()
                     if auto_save:
                         same_provider = normalize_openai_base(current["baseUrl"]) == normalize_openai_base(cfg["baseUrl"]) and current["apiKey"] == cfg["apiKey"]
+                        cur_eff_v = effective_vision_cfg(current)
+                        new_eff_v = effective_vision_cfg(cfg)
+                        same_vision_provider = (
+                            normalize_openai_base(cur_eff_v["baseUrl"]) == normalize_openai_base(new_eff_v["baseUrl"])
+                            and cur_eff_v["apiKey"] == new_eff_v["apiKey"]
+                        )
                         cached_models = (
                             [str(m).strip() for m in incoming_models if str(m).strip()]
                             if isinstance(incoming_models, list) and incoming_models
                             else current["cachedModels"]
+                        )
+                        vision_cached_models = (
+                            [str(m).strip() for m in incoming_vmodels if str(m).strip()]
+                            if isinstance(incoming_vmodels, list) and incoming_vmodels
+                            else (current["visionCachedModels"] if cfg["visionBaseUrl"] else [])
                         )
                         updated = {
                             "baseUrl": cfg["baseUrl"],
                             "apiKey": cfg["apiKey"],
                             "textModel": cfg["textModel"],
                             "visionModel": cfg["visionModel"],
+                            "visionBaseUrl": cfg["visionBaseUrl"],
+                            "visionApiKey": cfg["visionApiKey"],
                             "cachedModels": cached_models,
+                            "visionCachedModels": vision_cached_models,
                             "textTested": True if modality == "text" else (same_provider and cfg["textModel"] == current["textModel"] and current["textTested"]),
-                            "visionTested": True if modality == "image" else (same_provider and (cfg["visionModel"] or cfg["textModel"]) == (current["visionModel"] or current["textModel"]) and current["visionTested"]),
+                            "visionTested": True if modality == "image" else (same_vision_provider and (cfg["visionModel"] or cfg["textModel"]) == (current["visionModel"] or current["textModel"]) and current["visionTested"]),
                         }
                         write_json_file(CONFIG_PATH, updated)
                         current = updated
                         saved_ok = True
                     else:
-                        same_provider = normalize_openai_base(current["baseUrl"]) == normalize_openai_base(cfg["baseUrl"]) and current["apiKey"] == cfg["apiKey"]
-                        expected = (current["visionModel"] or current["textModel"]) if modality == "image" else current["textModel"]
-                        if same_provider and model == expected:
+                        if modality == "image":
+                            cur_eff_v = effective_vision_cfg(current)
+                            new_eff_v = effective_vision_cfg(cfg)
+                            same_p = normalize_openai_base(cur_eff_v["baseUrl"]) == normalize_openai_base(new_eff_v["baseUrl"]) and cur_eff_v["apiKey"] == new_eff_v["apiKey"]
+                            expected = current["visionModel"] or current["textModel"]
+                        else:
+                            same_p = normalize_openai_base(current["baseUrl"]) == normalize_openai_base(cfg["baseUrl"]) and current["apiKey"] == cfg["apiKey"]
+                            expected = current["textModel"]
+                        if same_p and model == expected:
                             current["visionTested" if modality == "image" else "textTested"] = True
                             write_json_file(CONFIG_PATH, current)
                             saved_ok = True
@@ -4093,7 +4743,31 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/ai/generate-paper/cancel":
+                job_id = str(body.get("jobId") or "")
+                if not RECORD_ID.fullmatch(job_id):
+                    raise ValueError("缺少有效的出卷任务 ID")
+                with DATA_LOCK:
+                    state = PAPER_GENERATION_JOBS.get(job_id, ("pending", 0))[0]
+                    if state != "completed":
+                        state = "cancelled"
+                        PAPER_GENERATION_JOBS[job_id] = (state, time.monotonic())
+                self._send_json(HTTPStatus.OK, {"ok": True, "state": state})
+                return
+
             if path == "/api/ai/generate-paper":
+                job_id = str(body.get("jobId") or "")
+                if job_id:
+                    if not RECORD_ID.fullmatch(job_id):
+                        raise ValueError("无效的出卷任务 ID")
+                    with DATA_LOCK:
+                        now = time.monotonic()
+                        expired = [key for key, (_, started) in PAPER_GENERATION_JOBS.items() if now - started > 900]
+                        for key in expired:
+                            del PAPER_GENERATION_JOBS[key]
+                        if job_id in PAPER_GENERATION_JOBS:
+                            raise ValueError("该出卷任务已经提交或取消。")
+                        PAPER_GENERATION_JOBS[job_id] = ("running", now)
                 cfg = get_ai_config()
                 messages = build_generate_prompt(body)
                 raw_reply = call_openai_compat(cfg, cfg["textModel"], messages, temperature=0.4)
@@ -4161,8 +4835,18 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     "createdAt": int(time.time() * 1000),
                 }
                 with DATA_LOCK:
-                    write_json_file(PAPERS_DIR / f"{paper_id}.json", paper)
-                self._send_json(HTTPStatus.OK, {"ok": True, "paper": paper})
+                    cancelled = bool(job_id and PAPER_GENERATION_JOBS.get(job_id, ("cancelled", 0))[0] != "running")
+                    if not cancelled:
+                        write_json_file(PAPERS_DIR / f"{paper_id}.json", paper)
+                        if job_id:
+                            PAPER_GENERATION_JOBS[job_id] = ("completed", time.monotonic())
+                if cancelled:
+                    try:
+                        self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": "已取消出卷。"})
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        pass
+                else:
+                    self._send_json(HTTPStatus.OK, {"ok": True, "paper": paper})
                 return
 
             if path == "/api/ai/grade":
@@ -4335,10 +5019,20 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             return False
 
                         raw_reply = call_openai_compat_stream(
-                            cfg, model, messages, temperature=0.2, on_delta=_on_delta, should_cancel=_should_cancel
+                            effective_vision_cfg(cfg) if has_images else cfg,
+                            model,
+                            messages,
+                            temperature=0.2,
+                            on_delta=_on_delta,
+                            should_cancel=_should_cancel,
                         )
                     else:
-                        raw_reply = call_openai_compat(cfg, model, messages, temperature=0.2)
+                        raw_reply = call_openai_compat(
+                            effective_vision_cfg(cfg) if has_images else cfg,
+                            model,
+                            messages,
+                            temperature=0.2,
+                        )
                 except RuntimeError as exc:
                     err_low = str(exc).lower()
                     if has_images and not cfg["visionModel"] and any(
@@ -4596,10 +5290,11 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 model = cfg["visionModel"] or cfg["textModel"]
                 messages = build_snap_index_messages(body, ans_urls, q_urls, ref_urls)
                 try:
-                    raw_reply = call_openai_compat(cfg, model, messages, temperature=0.1)
+                    raw_reply = call_openai_compat(effective_vision_cfg(cfg), model, messages, temperature=0.1)
                 except Exception as exc:
                     if _is_rate_limit_error(str(exc)):
-                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": str(exc), "rateLimited": True})
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": str(exc), "rateLimited": True,
+                                                                         "retryAfter": getattr(exc, "retry_after", 0)})
                         return
                     raise
                 parsed = strip_thinking_and_extract_json(raw_reply)
@@ -4728,7 +5423,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
 
                     try:
                         raw_reply = call_openai_compat_stream(
-                            cfg,
+                            effective_vision_cfg(cfg),
                             model,
                             messages,
                             temperature=0.15,
@@ -4743,15 +5438,17 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     except Exception as exc:
                         send_snap_sse(
                             "error",
-                            {"ok": False, "error": str(exc), "rateLimited": _is_rate_limit_error(str(exc))},
+                            {"ok": False, "error": str(exc), "rateLimited": _is_rate_limit_error(str(exc)),
+                             "retryAfter": getattr(exc, "retry_after", 0)},
                         )
                     return
 
                 try:
-                    raw_reply = call_openai_compat(cfg, model, messages, temperature=0.15)
+                    raw_reply = call_openai_compat(effective_vision_cfg(cfg), model, messages, temperature=0.15)
                 except Exception as exc:
                     if _is_rate_limit_error(str(exc)):
-                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": str(exc), "rateLimited": True})
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": str(exc), "rateLimited": True,
+                                                                         "retryAfter": getattr(exc, "retry_after", 0)})
                         return
                     raise
                 norm_items = _normalize_snap_batch_result(raw_reply, batch_items, len(ans_urls), len(q_urls))
@@ -4759,6 +5456,34 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     {"ok": True, "model": model, "usedPages": used_pages, "items": norm_items},
                 )
+                return
+
+            if path == "/api/snap/history":
+                with DATA_LOCK:
+                    history = read_json_file(SNAP_HISTORY_PATH, [])
+                    if not isinstance(history, list):
+                        history = []
+                    raw_id = str(body.get("id") or "").strip()
+                    existing_idx = next(
+                        (i for i, row in enumerate(history) if isinstance(row, dict) and row.get("id") == raw_id),
+                        -1,
+                    )
+                    existing_created = history[existing_idx].get("createdAt") if existing_idx >= 0 else None
+                    entry = normalize_snap_history_entry(body, existing_created)
+                    if existing_idx >= 0:
+                        history.pop(existing_idx)
+                    history.insert(0, entry)
+                    evicted_imgs: list[str] = []
+                    if len(history) > MAX_SNAP_HISTORY:
+                        for old_row in history[MAX_SNAP_HISTORY:]:
+                            if isinstance(old_row, dict):
+                                for k in ("answerImages", "questionImages", "refAnswerImages"):
+                                    evicted_imgs.extend(str(u) for u in (old_row.get(k) or []))
+                        history = history[:MAX_SNAP_HISTORY]
+                    write_json_file(SNAP_HISTORY_PATH, history)
+                    if evicted_imgs:
+                        _cleanup_unreferenced_files(evicted_imgs)
+                self._send_json(HTTPStatus.OK, {"ok": True, "entry": entry, "history": history})
                 return
 
             if path == "/api/cleanup":
@@ -4890,11 +5615,35 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 for m in mistakes:
                     if m.get("id") == mid:
                         removed_imgs.extend(str(img) for img in (m.get("images") or []))
+                        removed_imgs.extend(str(img) for img in (m.get("refImages") or []))
+                        for rev in (m.get("reviews") or []):
+                            if isinstance(rev, dict):
+                                removed_imgs.extend(str(img) for img in (rev.get("reviewImages") or []))
                     else:
                         kept.append(m)
                 write_json_file(MISTAKES_PATH, kept)
                 _cleanup_unreferenced_files(removed_imgs, mistakes=kept)
             self._send_json(HTTPStatus.OK, {"ok": True, "mistakes": kept})
+            return
+
+        if path.startswith("/api/snap/history/"):
+            hid = path[len("/api/snap/history/"):]
+            with DATA_LOCK:
+                history = read_json_file(SNAP_HISTORY_PATH, [])
+                if not isinstance(history, list):
+                    history = []
+                kept_h = []
+                removed_imgs_h: list[str] = []
+                for row in history:
+                    if isinstance(row, dict) and row.get("id") == hid:
+                        for k in ("answerImages", "questionImages", "refAnswerImages"):
+                            removed_imgs_h.extend(str(u) for u in (row.get(k) or []))
+                    else:
+                        kept_h.append(row)
+                write_json_file(SNAP_HISTORY_PATH, kept_h)
+                if removed_imgs_h:
+                    _cleanup_unreferenced_files(removed_imgs_h)
+            self._send_json(HTTPStatus.OK, {"ok": True, "history": kept_h})
             return
 
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
