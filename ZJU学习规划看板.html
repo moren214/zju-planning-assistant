@@ -2650,9 +2650,11 @@
     /* Update History & What's New Dialog */
     dialog#updateDialog.modal {
       width: min(580px, 94vw);
+      max-width: min(580px, 94vw);
     }
     dialog#whatsNewDialog.modal {
       width: min(540px, 94vw);
+      max-width: min(540px, 94vw);
     }
     .release-history-sec {
       margin-top: 4px;
@@ -3419,7 +3421,7 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.1</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.2</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
       <label class="btn" id="updateZipLabel" for="updateZipFile">选择新版 .zip 一键更新</label>
@@ -5645,6 +5647,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       $('srvText').textContent = 'HTML 预览 · 只保存计划与录分';
       showLocalServiceState();
       renderExam();
+      maybeShowWhatsNew();
       return;
     }
     try {
@@ -5681,7 +5684,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
         syncPreference();
       }
       $('srvText').textContent = '本机服务已连接';
-      if ($('updateAppBtn') && healthInfo.version) $('updateAppBtn').textContent = '更新 v' + healthInfo.version;
+      if ($('updateAppBtn') && currentAppVersion()) $('updateAppBtn').textContent = '更新 v' + currentAppVersion();
       loadCustomThemes({ applyAfter: true }).catch(() => {});
       loadSnapHistory().catch(() => {});
     } catch (error) {
@@ -5697,6 +5700,16 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   }
 
   const RELEASE_HISTORY = [
+    {
+      version: '1.3.2',
+      date: '2026-12-10',
+      headline: '修复更新公告弹窗触发与宽度显示问题',
+      highlights: [
+        '修复后台服务版本落后于页面时，旧版本号覆盖前端版本导致更新公告不弹出及按钮版本号过时的问题，并在「版本与更新」中提示重启服务。',
+        '修复首次使用（空数据）或 HTML 本地预览（file://）跳过更新公告弹窗、以及弹窗打开期间误锁死检测状态的问题。',
+        '放宽「更新公告」与「版本与更新」弹窗宽度上限（540px / 580px），并增加 showModal() 重复调用保护。',
+      ],
+    },
     {
       version: '1.3.1',
       date: '2026-12-10',
@@ -5750,6 +5763,34 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   ];
   let whatsNewOpenVersion = '';
 
+  function parseSemver(ver) {
+    const clean = String(ver || '').replace(/^v/i, '').split('-', 1)[0].trim();
+    if (!clean) return [0, 0, 0];
+    const parts = clean.split('.').map(part => {
+      const n = Number.parseInt(part, 10);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    });
+    while (parts.length < 3) parts.push(0);
+    return parts.slice(0, 3);
+  }
+
+  function compareSemver(a, b) {
+    const pa = parseSemver(a);
+    const pb = parseSemver(b);
+    for (let i = 0; i < 3; i++) {
+      if (pa[i] !== pb[i]) return pa[i] - pb[i];
+    }
+    return 0;
+  }
+
+  function currentAppVersion() {
+    const frontVer = String(RELEASE_HISTORY[0]?.version || '').replace(/^v/i, '').trim();
+    const backVer = String(healthInfo.version || '').replace(/^v/i, '').trim();
+    if (!backVer) return frontVer;
+    if (!frontVer) return backVer;
+    return compareSemver(frontVer, backVer) >= 0 ? frontVer : backVer;
+  }
+
   function findReleaseEntry(ver) {
     const clean = String(ver || '').replace(/^v/i, '').trim();
     return RELEASE_HISTORY.find(item => item.version === clean) || RELEASE_HISTORY[0];
@@ -5758,7 +5799,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   function renderReleaseHistory(currentVer = '') {
     const list = $('releaseHistoryList');
     if (!list) return;
-    const activeVer = String(currentVer || healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
+    const activeVer = String(currentVer || currentAppVersion()).replace(/^v/i, '');
     list.innerHTML = RELEASE_HISTORY.map((item, idx) => {
       const isCurrent = item.version === activeVer || (idx === 0 && !RELEASE_HISTORY.some(r => r.version === activeVer));
       return '<details class="release-entry"' + (isCurrent ? ' open' : '') + ' data-release-ver="' + esc(item.version) + '">' +
@@ -5774,14 +5815,14 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   }
 
   function markVersionSeen(ver) {
-    const clean = String(ver || healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
+    const clean = String(ver || currentAppVersion()).replace(/^v/i, '');
     if (!clean || preferences.lastSeenVersion === clean) return;
     preferences.lastSeenVersion = clean;
     syncPreference();
   }
 
   function openWhatsNewDialog(ver = '') {
-    const entry = findReleaseEntry(ver);
+    const entry = findReleaseEntry(ver || currentAppVersion());
     whatsNewOpenVersion = entry.version;
     if ($('whatsNewTitle')) $('whatsNewTitle').textContent = 'v' + entry.version + ' 更新公告';
     if ($('whatsNewBody')) {
@@ -5795,20 +5836,22 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
         '</div>' +
         '<ul class="whatsnew-list">' + entry.highlights.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>';
     }
-    $('whatsNewDialog')?.showModal();
+    const dlg = $('whatsNewDialog');
+    if (!dlg) return;
+    if (!dlg.open) {
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    }
   }
 
   function maybeShowWhatsNew() {
     if (window.__zjuWhatsNewChecked) return;
-    window.__zjuWhatsNewChecked = true;
     if (document.querySelector('dialog[open]')) return;
-    const currentVer = String(healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
-    const seen = String(preferences.lastSeenVersion || '').replace(/^v/i, '');
-    const hasExistingUserData = (data.tasks.length > 0 || data.courses.length > 0 || Boolean(cached?.updatedAt));
-    if ((seen && seen !== currentVer) || (!seen && hasExistingUserData)) {
+    window.__zjuWhatsNewChecked = true;
+    const currentVer = currentAppVersion();
+    const seen = String(preferences.lastSeenVersion || '').replace(/^v/i, '').trim();
+    if (seen !== currentVer) {
       openWhatsNewDialog(currentVer);
-    } else if (!seen) {
-      markVersionSeen(currentVer);
     }
   }
 
@@ -6031,26 +6074,30 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     } catch (e) { showToast('停止失败：' + e.message); }
   });
   $('updateAppBtn')?.addEventListener('click', () => {
-    const curVer = String(healthInfo.version || RELEASE_HISTORY[0].version);
+    const curVer = currentAppVersion();
+    const backVer = String(healthInfo.version || '').replace(/^v/i, '').trim();
+    const staleBackendNote = (online && backVer && compareSemver(curVer, backVer) > 0)
+      ? '（后台服务仍为 v' + backVer + '，重启「启动学习看板.bat」后完全同步）'
+      : '';
     $('updateCurrentInfo').textContent = '当前版本：v' + curVer +
       (healthInfo.repo ? ' · GitHub：' + healthInfo.repo : '') +
-      (online ? '' : '（未连接本地服务，仅可离线查看更新历史）');
+      (online ? staleBackendNote : '（未连接本地服务，仅可离线查看更新历史）');
     if ($('checkUpdateBtn')) $('checkUpdateBtn').disabled = !online;
     if ($('updateZipLabel')) $('updateZipLabel').hidden = !online;
     renderReleaseHistory(curVer);
     $('updateDialog').showModal();
   });
   $('openWhatsNewBtn')?.addEventListener('click', () => {
-    $('updateDialog')?.close();
-    openWhatsNewDialog(healthInfo.version || RELEASE_HISTORY[0].version);
+    if ($('updateDialog')?.open) $('updateDialog').close();
+    openWhatsNewDialog(currentAppVersion());
   });
   $('whatsNewAckBtn')?.addEventListener('click', () => {
-    markVersionSeen(whatsNewOpenVersion || healthInfo.version || RELEASE_HISTORY[0].version);
-    $('whatsNewDialog')?.close();
+    markVersionSeen(whatsNewOpenVersion || currentAppVersion());
+    if ($('whatsNewDialog')?.open) $('whatsNewDialog').close();
   });
   $('whatsNewHistoryBtn')?.addEventListener('click', () => {
-    markVersionSeen(whatsNewOpenVersion || healthInfo.version || RELEASE_HISTORY[0].version);
-    $('whatsNewDialog')?.close();
+    markVersionSeen(whatsNewOpenVersion || currentAppVersion());
+    if ($('whatsNewDialog')?.open) $('whatsNewDialog').close();
     $('updateAppBtn')?.click();
   });
   $('whatsNewDialog')?.addEventListener('close', () => {
