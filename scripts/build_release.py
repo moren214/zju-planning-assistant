@@ -19,6 +19,7 @@ INCLUDE_FILES = [
     "ZJU学习规划看板.html",
     "app.ico",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "requirements-optional.txt",
     "docs/THEME_GUIDE.md",

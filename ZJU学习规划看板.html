@@ -2646,6 +2646,124 @@
       font-size: 12px !important;
       opacity: 0.78 !important;
     }
+
+    /* Update History & What's New Dialog */
+    dialog#updateDialog.modal {
+      width: min(580px, 94vw);
+    }
+    dialog#whatsNewDialog.modal {
+      width: min(540px, 94vw);
+    }
+    .release-history-sec {
+      margin-top: 4px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      gap: 8px;
+    }
+    .release-history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .release-history-head strong {
+      font-size: 13.5px;
+      color: var(--text);
+    }
+    .release-history {
+      display: grid;
+      gap: 8px;
+      max-height: 300px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .release-entry {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+      padding: 9px 12px;
+    }
+    .release-entry summary {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      cursor: pointer;
+      list-style: none;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .release-entry summary::-webkit-details-marker {
+      display: none;
+    }
+    .release-ver {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .release-badge-current {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+    .release-date {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-3);
+      font-weight: 500;
+    }
+    .release-headline {
+      color: var(--text-2);
+      font-weight: 500;
+    }
+    .release-list {
+      margin: 8px 0 2px;
+      padding-left: 18px;
+      display: grid;
+      gap: 4px;
+      font-size: 13px;
+      color: var(--text-2);
+      line-height: 1.55;
+    }
+    .whatsnew-hero {
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      display: grid;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .whatsnew-hero-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .whatsnew-hero-title {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--text);
+      margin: 0;
+    }
+    .whatsnew-list {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 7px;
+      font-size: 13.5px;
+      color: var(--text-2);
+      line-height: 1.6;
+    }
   </style>
   <style id="customColorThemeStyle"></style>
   <style id="customLayoutThemeStyle"></style>
@@ -3301,15 +3419,31 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.0</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.1</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
-      <label class="btn" for="updateZipFile">选择新版 .zip 一键更新</label>
+      <label class="btn" id="updateZipLabel" for="updateZipFile">选择新版 .zip 一键更新</label>
       <input id="updateZipFile" type="file" accept=".zip,application/zip" hidden />
     </div>
     <div id="updateStatusBox" class="notice" role="status">
       所有个人课程、任务、错题、图片与 AI Key 均保存在本地 data/ 目录；点击检查或选择新版 .zip 更新不会丢失任何数据。
     </div>
+    <div class="release-history-sec">
+      <div class="release-history-head">
+        <strong>更新历史记录</strong>
+        <button class="btn" id="openWhatsNewBtn" type="button">查看本版公告</button>
+      </div>
+      <div id="releaseHistoryList" class="release-history"></div>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal" id="whatsNewDialog">
+  <div class="dialog-head"><h2 id="whatsNewTitle">更新公告</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
+  <div id="whatsNewBody"></div>
+  <div class="modal-foot">
+    <button class="btn" id="whatsNewHistoryBtn" type="button">查看全部更新历史</button>
+    <button class="btn btn-primary" id="whatsNewAckBtn" type="button">知道了</button>
   </div>
 </dialog>
 
@@ -5558,6 +5692,123 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       booted = true;
       showLocalServiceState();
       renderAll();
+      maybeShowWhatsNew();
+    }
+  }
+
+  const RELEASE_HISTORY = [
+    {
+      version: '1.3.1',
+      date: '2026-12-10',
+      headline: '更新公告、更新历史查看与发版校验',
+      highlights: [
+        '新增首次升级「更新公告」弹窗（#whatsNewDialog）与已知状态记忆，刷新不重复弹出，品牌新装不与新手引导重叠。',
+        '「版本与更新」弹窗内新增「更新历史记录」折叠查看器，离线状态下也可浏览各版本变更。',
+        '补齐仓库 CHANGELOG.md（Keep a Changelog 规范）、README 发布下载与备份说明，并新增版本号一致性自动化校验。',
+      ],
+    },
+    {
+      version: '1.3.0',
+      date: '2026-12-10',
+      headline: '多选主题包系统与冷启动提速',
+      highlights: [
+        '配色主题 × 排版风格自由组合：双标签「外观主题」弹窗，含当前组合徽章与零闪烁预载。',
+        '内置 9 套低饱和多色配色（经典浅灰、青瓷微雾、晨雾微紫、樱雾粉、落日杏桃、雾蓝中调、深海极光、石墨暖金、松林暮色）与 3 套排版风格（经典工作台、极简专注、紧凑高效）。',
+        '纯文件外部 CSS 主题：支持 data/themes/colors/ 与 layouts/ 目录自动识别、导入导出及一键复制 AI 换皮提示词，数据清理与升级完整保留。',
+        '冷启动显著提速：PyMuPDF 按需延迟加载、启动脚本并行拉起服务；新增本版更新公告与更新历史记录。',
+      ],
+    },
+    {
+      version: '1.2.1',
+      date: '2026-12-10',
+      headline: '界面去噪、学习闭环扩展与 24 项稳定性修复',
+      highlights: [
+        '全局视觉去噪与「拍照批改」重排，扫描与并发开关收纳进「批改选项」弹层。',
+        '「拍照批改」新增记为练习记录；周计划新增「本周薄弱点自动汇总」，可直达错题本。',
+        'GPA 新增两级制（P/F）计入均绩开关；任务「打开练习」按入口类型智能联动。',
+        '版本检查限流友好兜底，修复备份占用锁、单题重批计分与双 AI 隔离等 24 项问题。',
+      ],
+    },
+    {
+      version: '1.2.0',
+      date: '2026-12-03',
+      headline: '错题回收站、双 AI 配置与页面内升级',
+      highlights: [
+        '新增错题本回收站机制、任务显式练习入口及「拍照批改」最近 20 次历史记录。',
+        '支持文本模型与识图模型分拆配置独立服务商。',
+        '新增页面内检查 GitHub 新版本与 .zip 原地无损一键升级。',
+      ],
+    },
+    {
+      version: '1.1.0',
+      date: '2026-12-03',
+      headline: '首个公开发布版本',
+      highlights: [
+        '包含今天与周计划看板、长期目标、5.0 制 GPA 情景测算、本地模拟考场（含 Python / C / C++ 评测）、拍照批改、文档透视扫描拉正与错题本复习。',
+      ],
+    },
+  ];
+  let whatsNewOpenVersion = '';
+
+  function findReleaseEntry(ver) {
+    const clean = String(ver || '').replace(/^v/i, '').trim();
+    return RELEASE_HISTORY.find(item => item.version === clean) || RELEASE_HISTORY[0];
+  }
+
+  function renderReleaseHistory(currentVer = '') {
+    const list = $('releaseHistoryList');
+    if (!list) return;
+    const activeVer = String(currentVer || healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
+    list.innerHTML = RELEASE_HISTORY.map((item, idx) => {
+      const isCurrent = item.version === activeVer || (idx === 0 && !RELEASE_HISTORY.some(r => r.version === activeVer));
+      return '<details class="release-entry"' + (isCurrent ? ' open' : '') + ' data-release-ver="' + esc(item.version) + '">' +
+        '<summary>' +
+          '<span class="release-ver">v' + esc(item.version) + '</span>' +
+          (isCurrent ? '<span class="release-badge-current">当前</span>' : '') +
+          '<span class="release-date">' + esc(item.date) + '</span>' +
+          '<span class="release-headline">' + esc(item.headline) + '</span>' +
+        '</summary>' +
+        '<ul class="release-list">' + item.highlights.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>' +
+        '</details>';
+    }).join('');
+  }
+
+  function markVersionSeen(ver) {
+    const clean = String(ver || healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
+    if (!clean || preferences.lastSeenVersion === clean) return;
+    preferences.lastSeenVersion = clean;
+    syncPreference();
+  }
+
+  function openWhatsNewDialog(ver = '') {
+    const entry = findReleaseEntry(ver);
+    whatsNewOpenVersion = entry.version;
+    if ($('whatsNewTitle')) $('whatsNewTitle').textContent = 'v' + entry.version + ' 更新公告';
+    if ($('whatsNewBody')) {
+      $('whatsNewBody').innerHTML =
+        '<div class="whatsnew-hero">' +
+          '<div class="whatsnew-hero-meta">' +
+            '<span class="release-ver">v' + esc(entry.version) + '</span>' +
+            '<span class="release-date">' + esc(entry.date) + '</span>' +
+          '</div>' +
+          '<p class="whatsnew-hero-title">' + esc(entry.headline) + '</p>' +
+        '</div>' +
+        '<ul class="whatsnew-list">' + entry.highlights.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>';
+    }
+    $('whatsNewDialog')?.showModal();
+  }
+
+  function maybeShowWhatsNew() {
+    if (window.__zjuWhatsNewChecked) return;
+    window.__zjuWhatsNewChecked = true;
+    if (document.querySelector('dialog[open]')) return;
+    const currentVer = String(healthInfo.version || RELEASE_HISTORY[0].version).replace(/^v/i, '');
+    const seen = String(preferences.lastSeenVersion || '').replace(/^v/i, '');
+    const hasExistingUserData = (data.tasks.length > 0 || data.courses.length > 0 || Boolean(cached?.updatedAt));
+    if ((seen && seen !== currentVer) || (!seen && hasExistingUserData)) {
+      openWhatsNewDialog(currentVer);
+    } else if (!seen) {
+      markVersionSeen(currentVer);
     }
   }
 
@@ -5780,10 +6031,30 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     } catch (e) { showToast('停止失败：' + e.message); }
   });
   $('updateAppBtn')?.addEventListener('click', () => {
-    if (!online) { showToast('需要连接本地服务。'); return; }
-    $('updateCurrentInfo').textContent = '当前版本：v' + (healthInfo.version || '1.3.0') +
-      (healthInfo.repo ? ' · GitHub：' + healthInfo.repo : '');
+    const curVer = String(healthInfo.version || RELEASE_HISTORY[0].version);
+    $('updateCurrentInfo').textContent = '当前版本：v' + curVer +
+      (healthInfo.repo ? ' · GitHub：' + healthInfo.repo : '') +
+      (online ? '' : '（未连接本地服务，仅可离线查看更新历史）');
+    if ($('checkUpdateBtn')) $('checkUpdateBtn').disabled = !online;
+    if ($('updateZipLabel')) $('updateZipLabel').hidden = !online;
+    renderReleaseHistory(curVer);
     $('updateDialog').showModal();
+  });
+  $('openWhatsNewBtn')?.addEventListener('click', () => {
+    $('updateDialog')?.close();
+    openWhatsNewDialog(healthInfo.version || RELEASE_HISTORY[0].version);
+  });
+  $('whatsNewAckBtn')?.addEventListener('click', () => {
+    markVersionSeen(whatsNewOpenVersion || healthInfo.version || RELEASE_HISTORY[0].version);
+    $('whatsNewDialog')?.close();
+  });
+  $('whatsNewHistoryBtn')?.addEventListener('click', () => {
+    markVersionSeen(whatsNewOpenVersion || healthInfo.version || RELEASE_HISTORY[0].version);
+    $('whatsNewDialog')?.close();
+    $('updateAppBtn')?.click();
+  });
+  $('whatsNewDialog')?.addEventListener('close', () => {
+    if (whatsNewOpenVersion) markVersionSeen(whatsNewOpenVersion);
   });
   $('checkUpdateBtn')?.addEventListener('click', async () => {
     const btn = $('checkUpdateBtn');

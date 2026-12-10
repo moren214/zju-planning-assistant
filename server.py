@@ -122,7 +122,7 @@ DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
 SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 GITHUB_REPO = "moren214/zju-planning-assistant"
 MAX_SNAP_HISTORY = 20
 MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
@@ -622,7 +622,7 @@ def validate_theme_filename(raw_name: str) -> str:
 def validate_theme_css(raw_text: str) -> str:
     if not isinstance(raw_text, str):
         raise ValueError("主题 CSS 内容必须是文本。")
-    text = raw_text.lstrip("\ufeff")
+    text = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
         raise ValueError("主题 CSS 内容不能为空。")
     raw_bytes = text.encode("utf-8")
@@ -712,9 +712,9 @@ def save_custom_theme_css(kind: str, filename: str, css_text: str) -> dict[str, 
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=tdir, delete=False, prefix=".theme-", suffix=".tmp"
+            mode="wb", dir=tdir, delete=False, prefix=".theme-", suffix=".tmp"
         ) as tmp:
-            tmp.write(clean_css)
+            tmp.write(clean_css.encode("utf-8"))
             tmp_path = Path(tmp.name)
         tmp_path.replace(target)
     except Exception:
@@ -2490,7 +2490,7 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
                 if len(raw_theme) > MAX_THEME_CSS_BYTES:
                     raise ValueError(f"备份主题文件超过体积上限：{k}/{fn}")
                 clean_css = validate_theme_css(raw_theme.decode("utf-8"))
-                (staged / "themes" / k / fn).write_text(clean_css, encoding="utf-8")
+                (staged / "themes" / k / fn).write_bytes(clean_css.encode("utf-8"))
         elif THEMES_DIR.is_dir():
             shutil.copytree(THEMES_DIR, staged / "themes", dirs_exist_ok=True)
         if state is not None:
