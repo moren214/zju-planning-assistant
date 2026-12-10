@@ -21,6 +21,7 @@ INCLUDE_FILES = [
     "README.md",
     "LICENSE",
     "requirements-optional.txt",
+    "docs/THEME_GUIDE.md",
 ]
 
 

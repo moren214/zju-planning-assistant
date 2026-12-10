@@ -1202,7 +1202,7 @@ class TestServerAndApi(unittest.TestCase):
             )
             try:
                 health = wait_for_health(base, proc)
-                self.assertEqual(health.get("version"), "1.2.1")
+                self.assertEqual(health.get("version"), "1.3.0")
                 html = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
                 token = extract_token(html)
                 headers = {"Origin": base, "X-ZJU-Token": token, "Content-Type": "application/json"}
@@ -1708,6 +1708,167 @@ class TestServerAndApi(unittest.TestCase):
             with zipfile.ZipFile(test_zip, "r") as zf:
                 sh_info = zf.getinfo("ZJU学习规划看板/start.sh")
                 self.assertEqual((sh_info.external_attr >> 16) & 0o777, 0o755)
+
+    def test_theme_pack_api_and_backup_protection(self) -> None:
+        self.assertTrue((ROOT / "docs" / "THEME_GUIDE.md").is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = pathlib.Path(tmp) / "data"
+            port = free_port()
+            env = {**os.environ, "ZJU_DATA_DIR": str(data_dir)}
+            proc = subprocess.Popen(
+                [sys.executable, str(SERVER_PY), "--port", str(port), "--no-browser"],
+                cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                wait_for_health(base, proc)
+                html_doc = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
+                token = extract_token(html_doc)
+                headers = {"Content-Type": "application/json", "X-ZJU-Token": token}
+
+                # 1. Empty initial listing + directories initialized
+                self.assertTrue((data_dir / "themes" / "colors").is_dir())
+                self.assertTrue((data_dir / "themes" / "layouts").is_dir())
+                listing = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes", headers={"X-ZJU-Token": token}), timeout=3).read().decode("utf-8"))
+                self.assertTrue(listing["ok"])
+                self.assertEqual(listing["colors"], [])
+                self.assertEqual(listing["layouts"], [])
+
+                # 2. Import valid color and layout CSS files + metadata parsing
+                color_css = (
+                    "/* @name 夜幕茶金 */\n"
+                    "/* @base dark */\n"
+                    "/* @desc 暗夜护眼茶金 */\n"
+                    "/* @author tester */\n"
+                    "/* @swatches #181a1f #22252b #c9985a #6ea68b */\n"
+                    ":root { color-scheme: dark; --accent: #c9985a; }\n"
+                )
+                layout_css = (
+                    "/* @name 宽屏手账 */\n"
+                    "/* @desc 增大留白 */\n"
+                    "/* @author tester */\n"
+                    ".main { padding: 40px 56px; }\n"
+                )
+                imp_c = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/import",
+                    data=json.dumps({"kind": "colors", "filename": "night_tea.css", "css": color_css}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertTrue(imp_c["ok"])
+                self.assertEqual(imp_c["theme"]["name"], "夜幕茶金")
+                self.assertEqual(imp_c["theme"]["base"], "dark")
+                self.assertEqual(imp_c["theme"]["author"], "tester")
+                self.assertEqual(imp_c["theme"]["swatches"], ["#181a1f", "#22252b", "#c9985a", "#6ea68b"])
+
+                imp_l = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/import",
+                    data=json.dumps({"kind": "layouts", "filename": "wide_journal.css", "css": layout_css}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertTrue(imp_l["ok"])
+                self.assertEqual(imp_l["theme"]["id"], "custom:layouts:wide_journal.css")
+
+                listing2 = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes", headers={"X-ZJU-Token": token}), timeout=3).read().decode("utf-8"))
+                self.assertEqual(len(listing2["colors"]), 1)
+                self.assertEqual(len(listing2["layouts"]), 1)
+
+                # 3. Security rejections (path traversal, extension, script/style/js/import, >128KB)
+                bad_cases = [
+                    ("colors", "../evil.css", ":root{--bg:#fff;}"),
+                    ("colors", "bad.txt", ":root{--bg:#fff;}"),
+                    ("colors", "evil1.css", "/* <script>alert(1)</script> */ :root{}"),
+                    ("colors", "evil2.css", ":root{} </style><img onerror=alert(1)>"),
+                    ("colors", "evil3.css", "body { background: url(javascript:alert(1)); }"),
+                    ("colors", "evil4.css", '@import url("https://evil.example/x.css"); :root{}'),
+                    ("colors", "huge.css", ":root { --x: '" + ("a" * (129 * 1024)) + "'; }"),
+                ]
+                for b_kind, b_name, b_css in bad_cases:
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(urllib.request.Request(
+                            base + "/api/themes/import",
+                            data=json.dumps({"kind": b_kind, "filename": b_name, "css": b_css}).encode("utf-8"),
+                            headers=headers, method="POST",
+                        ), timeout=3)
+                    self.assertEqual(ctx.exception.code, 400, f"Expected 400 for {b_name}")
+                    ctx.exception.close()
+
+                # 4. Serve CSS + ?download=1 header
+                with urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/colors/night_tea.css", headers={"X-ZJU-Token": token}
+                ), timeout=3) as resp:
+                    self.assertIn("text/css", resp.headers.get("Content-Type", ""))
+                    self.assertEqual(resp.read().decode("utf-8"), color_css)
+                with urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/colors/night_tea.css?download=1", headers={"X-ZJU-Token": token}
+                ), timeout=3) as resp_dl:
+                    self.assertIn("attachment", resp_dl.headers.get("Content-Disposition", ""))
+
+                # 5. /api/cleanup preserves theme files
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/cleanup", data=b"{}", headers=headers, method="POST"
+                ), timeout=3).read().decode("utf-8"))
+                self.assertTrue((data_dir / "themes" / "colors" / "night_tea.css").is_file())
+                self.assertTrue((data_dir / "themes" / "layouts" / "wide_journal.css").is_file())
+
+                # 6. ZIP backup packs themes & restore restores them
+                zip_bytes = urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/backup-archive", headers={"X-ZJU-Token": token}
+                ), timeout=5).read()
+                with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                    names = set(zf.namelist())
+                    self.assertIn("themes/colors/night_tea.css", names)
+                    self.assertIn("themes/layouts/wide_journal.css", names)
+
+                # Delete custom CSS, restore ZIP -> both come back
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/colors/night_tea.css", headers={"X-ZJU-Token": token}, method="DELETE"
+                ), timeout=3).close()
+                self.assertFalse((data_dir / "themes" / "colors" / "night_tea.css").exists())
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/backup-archive", data=zip_bytes,
+                    headers={"Content-Type": "application/zip", "X-ZJU-Token": token}, method="POST",
+                ), timeout=5).close()
+                self.assertTrue((data_dir / "themes" / "colors" / "night_tea.css").is_file())
+                self.assertTrue((data_dir / "themes" / "layouts" / "wide_journal.css").is_file())
+
+                # 7. JSON backup omits CSS text, and restoring JSON backup preserves existing themes
+                bk_json_raw = urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/backup", headers={"X-ZJU-Token": token}
+                ), timeout=3).read().decode("utf-8")
+                self.assertNotIn("夜幕茶金", bk_json_raw)
+                bk_payload = json.loads(bk_json_raw)["backup"]
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/backup", data=json.dumps(bk_payload).encode("utf-8"), headers=headers, method="POST"
+                ), timeout=3).close()
+                self.assertTrue((data_dir / "themes" / "colors" / "night_tea.css").is_file())
+                self.assertTrue((data_dir / "themes" / "layouts" / "wide_journal.css").is_file())
+
+                # 8. DELETE removes file and subsequent GET returns 404
+                del_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/themes/colors/night_tea.css", headers={"X-ZJU-Token": token}, method="DELETE"
+                ), timeout=3).read().decode("utf-8"))
+                self.assertTrue(del_res["deleted"])
+                with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                    urllib.request.urlopen(urllib.request.Request(
+                        base + "/api/themes/colors/night_tea.css", headers={"X-ZJU-Token": token}
+                    ), timeout=3)
+                self.assertEqual(ctx404.exception.code, 404)
+                ctx404.exception.close()
+
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/shutdown", data=b"{}", headers=headers, method="POST"
+                ), timeout=3).close()
+                proc.wait(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
 
 
 if __name__ == "__main__":

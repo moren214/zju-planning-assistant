@@ -16,6 +16,7 @@ import ast
 from email.utils import parsedate_to_datetime
 import base64
 import hashlib
+import importlib.util
 import io
 import html as html_mod
 import json
@@ -44,10 +45,41 @@ from pathlib import Path
 from typing import Any, Callable
 from datetime import date, timedelta
 
-try:
-    import pymupdf
-except ImportError:
-    pymupdf = None
+_PYMUPDF_UNLOADED = object()
+_PYMUPDF_MOD: Any = _PYMUPDF_UNLOADED
+_PYMUPDF_LOCK = threading.Lock()
+_PYMUPDF_AVAILABLE: bool | None = None
+
+
+def has_pymupdf() -> bool:
+    """Check PyMuPDF availability via find_spec without paying import cost at startup."""
+    global _PYMUPDF_AVAILABLE
+    if _PYMUPDF_AVAILABLE is not None:
+        return _PYMUPDF_AVAILABLE
+    with _PYMUPDF_LOCK:
+        if _PYMUPDF_AVAILABLE is None:
+            if _PYMUPDF_MOD is not _PYMUPDF_UNLOADED:
+                _PYMUPDF_AVAILABLE = _PYMUPDF_MOD is not None
+            else:
+                _PYMUPDF_AVAILABLE = importlib.util.find_spec("pymupdf") is not None
+    return _PYMUPDF_AVAILABLE
+
+
+def get_pymupdf() -> Any:
+    """Lazily import pymupdf only when PDF rendering/inspection is actually needed."""
+    global _PYMUPDF_MOD, _PYMUPDF_AVAILABLE
+    if _PYMUPDF_MOD is not _PYMUPDF_UNLOADED:
+        return _PYMUPDF_MOD
+    with _PYMUPDF_LOCK:
+        if _PYMUPDF_MOD is _PYMUPDF_UNLOADED:
+            try:
+                import pymupdf as _mod
+                _PYMUPDF_MOD = _mod
+                _PYMUPDF_AVAILABLE = True
+            except ImportError:
+                _PYMUPDF_MOD = None
+                _PYMUPDF_AVAILABLE = False
+    return _PYMUPDF_MOD
 
 BASE_DIR = Path(__file__).resolve().parent
 HTML_PATH = BASE_DIR / "ZJU学习规划看板.html"
@@ -80,6 +112,9 @@ def resolve_ico_path() -> Path | None:
 DATA_DIR = Path(os.environ.get("ZJU_DATA_DIR") or (BASE_DIR / "data"))
 PAPERS_DIR = DATA_DIR / "papers"
 FILES_DIR = DATA_DIR / "files"
+THEMES_DIR = DATA_DIR / "themes"
+THEME_COLORS_DIR = THEMES_DIR / "colors"
+THEME_LAYOUTS_DIR = THEMES_DIR / "layouts"
 CONFIG_PATH = DATA_DIR / "ai_config.json"
 MISTAKES_PATH = DATA_DIR / "mistakes.json"
 STATE_PATH = DATA_DIR / "planner_state.json"
@@ -87,10 +122,17 @@ DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
 SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "moren214/zju-planning-assistant"
 MAX_SNAP_HISTORY = 20
 MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
+MAX_THEME_CSS_BYTES = 128 * 1024
+THEME_KINDS = ("colors", "layouts")
+THEME_WIN_RESERVED = {
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 
 _STD_LOG_FILE: Any = None
@@ -203,6 +245,8 @@ def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     PAPERS_DIR.mkdir(parents=True, exist_ok=True)
     FILES_DIR.mkdir(parents=True, exist_ok=True)
+    THEME_COLORS_DIR.mkdir(parents=True, exist_ok=True)
+    THEME_LAYOUTS_DIR.mkdir(parents=True, exist_ok=True)
     if not MISTAKES_PATH.exists():
         MISTAKES_PATH.write_text("[]", encoding="utf-8")
     if not DRAFTS_PATH.exists():
@@ -215,10 +259,6 @@ def ensure_dirs() -> None:
         for attempt in unfinished:
             attempt.update(gradeState="failed", gradeError="本机服务已重启。作答已保存，可重新批改。")
         write_json_file(ATTEMPTS_PATH, attempts)
-    try:
-        maybe_auto_backup()
-    except Exception as exc:
-        print(f"自动备份跳过：{exc}", file=sys.stderr)
 
 
 def read_json_file(path: Path, default: Any) -> Any:
@@ -453,7 +493,7 @@ def _allowed_update_rel(rel: str) -> bool:
         return False
     if len(parts) == 1:
         return parts[0] in _UPDATE_WHITELIST_FILES or parts[0].lower().endswith(".html")
-    return parts[0] == "assets"
+    return parts[0] in ("assets", "docs")
 
 
 def apply_update_zip(archive: zipfile.ZipFile) -> int:
@@ -548,6 +588,155 @@ def normalize_snap_history_entry(body: dict[str, Any], existing_created_at: int 
     }
 
 
+_FORBIDDEN_THEME_CSS_RE = re.compile(
+    r"<\s*script|</\s*style|javascript\s*:|expression\s*\(|@import\s+(?:url\s*\(\s*)?['\"]?\s*(?:https?:)?//",
+    flags=re.IGNORECASE,
+)
+_HEX_SWATCH_RE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+
+
+def theme_dir_for(kind: str) -> Path:
+    if kind == "colors":
+        return THEME_COLORS_DIR
+    if kind == "layouts":
+        return THEME_LAYOUTS_DIR
+    raise ValueError("不支持的主题分类，仅支持 colors 或 layouts。")
+
+
+def validate_theme_filename(raw_name: str) -> str:
+    name = str(raw_name or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name or name.startswith("."):
+        raise ValueError("主题文件名不合法。")
+    if len(name) > 80:
+        raise ValueError("主题文件名过长（最多 80 个字符）。")
+    if any(ord(ch) < 32 or ch in '<>:"|?*' for ch in name):
+        raise ValueError("主题文件名包含非法字符。")
+    if not name.lower().endswith(".css"):
+        raise ValueError("仅支持 .css 主题文件。")
+    stem = Path(name).stem.strip()
+    if not stem or stem.lower() in THEME_WIN_RESERVED:
+        raise ValueError("主题文件名不能为空或系统保留名称。")
+    return f"{stem}.css"
+
+
+def validate_theme_css(raw_text: str) -> str:
+    if not isinstance(raw_text, str):
+        raise ValueError("主题 CSS 内容必须是文本。")
+    text = raw_text.lstrip("\ufeff")
+    if not text.strip():
+        raise ValueError("主题 CSS 内容不能为空。")
+    raw_bytes = text.encode("utf-8")
+    if len(raw_bytes) > MAX_THEME_CSS_BYTES:
+        raise ValueError("主题 CSS 超过 128 KB 体积上限。")
+    if _FORBIDDEN_THEME_CSS_RE.search(text):
+        raise ValueError("主题文件仅允许纯 CSS，禁止包含 script、表达式或远程 @import。")
+    return text
+
+
+def parse_theme_meta(
+    css_text: str, filename: str, kind: str, size: int = 0, mtime: float = 0.0
+) -> dict[str, Any]:
+    head_text = "\n".join(css_text.splitlines()[:50])
+    meta_vals: dict[str, str] = {}
+    for comment_match in re.finditer(r"/\*([\s\S]*?)\*/", head_text):
+        for raw_line in comment_match.group(1).splitlines():
+            line = re.sub(r"^\s*\*+\s?", "", raw_line).strip()
+            m = re.match(r"@(name|desc|author|base|swatches)\b[:\s]*(.+)$", line, flags=re.IGNORECASE)
+            if m:
+                key = m.group(1).lower()
+                val = m.group(2).strip()
+                if key not in meta_vals and val:
+                    meta_vals[key] = val
+    name = (meta_vals.get("name") or Path(filename).stem).strip()[:40] or Path(filename).stem
+    desc = meta_vals.get("desc", "").strip()[:100]
+    author = meta_vals.get("author", "").strip()[:40]
+    base = "dark" if meta_vals.get("base", "").strip().lower() == "dark" else "light"
+    swatches = [s.lower() for s in _HEX_SWATCH_RE.findall(meta_vals.get("swatches", ""))[:4]]
+    return {
+        "id": f"custom:{kind}:{filename}",
+        "kind": kind,
+        "filename": filename,
+        "name": name,
+        "desc": desc,
+        "author": author,
+        "base": base,
+        "swatches": swatches,
+        "size": int(size),
+        "mtime": int(mtime * 1000),
+    }
+
+
+def list_custom_themes() -> dict[str, Any]:
+    result: dict[str, list[dict[str, Any]]] = {"colors": [], "layouts": []}
+    for kind in THEME_KINDS:
+        tdir = theme_dir_for(kind)
+        tdir.mkdir(parents=True, exist_ok=True)
+        rows: list[dict[str, Any]] = []
+        for entry in sorted(tdir.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_file():
+                continue
+            try:
+                clean_name = validate_theme_filename(entry.name)
+                if clean_name != entry.name:
+                    continue
+                stat = entry.stat()
+                if stat.st_size <= 0 or stat.st_size > MAX_THEME_CSS_BYTES:
+                    continue
+                css_text = entry.read_text(encoding="utf-8")
+                validate_theme_css(css_text)
+                rows.append(parse_theme_meta(css_text, clean_name, kind, size=stat.st_size, mtime=stat.st_mtime))
+            except Exception:
+                continue
+        result[kind] = rows
+    return {"ok": True, "colors": result["colors"], "layouts": result["layouts"], "dir": str(THEMES_DIR)}
+
+
+def read_custom_theme_css(kind: str, filename: str) -> tuple[str, Path]:
+    tdir = theme_dir_for(kind).resolve()
+    clean_name = validate_theme_filename(filename)
+    target = (tdir / clean_name).resolve()
+    if target.parent != tdir:
+        raise ValueError("主题文件路径越界。")
+    if not target.is_file():
+        raise FileNotFoundError(f"找不到主题文件：{clean_name}")
+    css_text = validate_theme_css(target.read_text(encoding="utf-8"))
+    return css_text, target
+
+
+def save_custom_theme_css(kind: str, filename: str, css_text: str) -> dict[str, Any]:
+    tdir = theme_dir_for(kind)
+    tdir.mkdir(parents=True, exist_ok=True)
+    clean_name = validate_theme_filename(filename)
+    clean_css = validate_theme_css(css_text)
+    target = (tdir.resolve() / clean_name)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=tdir, delete=False, prefix=".theme-", suffix=".tmp"
+        ) as tmp:
+            tmp.write(clean_css)
+            tmp_path = Path(tmp.name)
+        tmp_path.replace(target)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+    stat = target.stat()
+    return parse_theme_meta(clean_css, clean_name, kind, size=stat.st_size, mtime=stat.st_mtime)
+
+
+def delete_custom_theme_css(kind: str, filename: str) -> bool:
+    tdir = theme_dir_for(kind).resolve()
+    clean_name = validate_theme_filename(filename)
+    target = (tdir / clean_name).resolve()
+    if target.parent != tdir:
+        raise ValueError("主题文件路径越界。")
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
 ALLOWED_MAGIC_EXTS = {
     ".pdf": ("application/pdf", lambda b: b.startswith(b"%PDF-")),
     ".png": ("image/png", lambda b: b.startswith(b"\x89PNG\r\n\x1a\n")),
@@ -620,10 +809,13 @@ def file_to_data_url(file_url: str) -> str | None:
 
 def pdf_info(file_url: str) -> tuple[int, list[dict[str, Any]]]:
     target = uploaded_file(file_url)
-    if pymupdf is None or target is None or target.suffix != ".pdf":
+    if target is None or target.suffix != ".pdf":
+        return 0, []
+    fitz = get_pymupdf()
+    if fitz is None:
         return 0, []
     try:
-        with pymupdf.open(target) as document:
+        with fitz.open(target) as document:
             if document.needs_pass:
                 return 0, []
             suggestions = []
@@ -649,12 +841,13 @@ def pdf_info(file_url: str) -> tuple[int, list[dict[str, Any]]]:
 
 def pdf_page_images(file_url: str, page_numbers: set[int]) -> dict[int, str]:
     target = uploaded_file(file_url)
-    if pymupdf is None:
+    fitz = get_pymupdf()
+    if fitz is None:
         raise ValueError("本机缺少 PDF 转页组件。请安装 PyMuPDF，或在题面设置里粘贴原题截图。")
     if target is None or target.suffix != ".pdf":
         raise ValueError("原卷 PDF 文件找不到，请重新导入或给题目补图。")
     images = {}
-    with pymupdf.open(target) as document:
+    with fitz.open(target) as document:
         if document.needs_pass:
             raise ValueError("原卷 PDF 已加密，请导入可阅读的副本或给题目补图。")
         for number in sorted(page_numbers):
@@ -662,7 +855,7 @@ def pdf_page_images(file_url: str, page_numbers: set[int]) -> dict[int, str]:
                 raise ValueError(f"PDF 没有第 {number} 页，请修正题面页码。")
             page = document[number - 1]
             scale = min(3, 1800 / max(page.rect.width, page.rect.height))
-            image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
+            image = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
             encoded = base64.b64encode(image.tobytes("jpeg", jpg_quality=86)).decode("ascii")
             images[number] = f"data:image/jpeg;base64,{encoded}"
     return images
@@ -680,7 +873,7 @@ def validate_paper_sources(body: dict[str, Any]) -> None:
     if body.get("wholePdf"):
         if source_type == "image" and file_to_data_url(file_url):
             return
-        if file_url.endswith(".pdf") and pymupdf is not None and uploaded_file(file_url) is not None:
+        if file_url.endswith(".pdf") and has_pymupdf() and uploaded_file(file_url) is not None:
             return
         raise ValueError("原卷直考模式需要有效的原卷图片或已安装 PyMuPDF 的 PDF 文件。")
     if not file_url and source_type not in ("pdf", "image"):
@@ -698,7 +891,7 @@ def validate_paper_sources(body: dict[str, Any]) -> None:
         if is_placeholder_prompt(question.get("prompt")) and not (
             has_ref
             or (source_type == "image" and file_to_data_url(file_url))
-            or (pymupdf is not None and int(question.get("sourcePage") or 0) > 0)
+            or (has_pymupdf() and int(question.get("sourcePage") or 0) > 0)
         ):
             raise ValueError(f"第 {question.get('number') or index} 题缺少原题。请绑定 PDF 页码、粘贴截图或填写题干。")
 
@@ -2161,6 +2354,7 @@ def build_backup_archive(output: Path) -> None:
     drafts = read_json_file(DRAFTS_PATH, {})
     mistakes = read_json_file(MISTAKES_PATH, [])
     files, missing = [], []
+    theme_files: list[str] = []
     size = 0
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
         for url in sorted(_collect_all_referenced_files(mistakes=mistakes, drafts=drafts)):
@@ -2173,12 +2367,33 @@ def build_backup_archive(output: Path) -> None:
             if size > MAX_ARCHIVE_BYTES:
                 raise ValueError("附件超过 1 GiB。可直接备份本机 data 目录。")
             archive.write(target, arcname=f"files/{target.name}", compress_type=zipfile.ZIP_STORED)
+        for kind in THEME_KINDS:
+            tdir = theme_dir_for(kind)
+            if not tdir.is_dir():
+                continue
+            for tf in sorted(tdir.iterdir(), key=lambda p: p.name.lower()):
+                if not tf.is_file():
+                    continue
+                try:
+                    fname = validate_theme_filename(tf.name)
+                    raw_css = tf.read_bytes()
+                    if not raw_css or len(raw_css) > MAX_THEME_CSS_BYTES:
+                        continue
+                except Exception:
+                    continue
+                size += len(raw_css)
+                if size > MAX_ARCHIVE_BYTES:
+                    raise ValueError("归档数据超过 1 GiB。可直接备份本机 data 目录。")
+                rel_theme = f"{kind}/{fname}"
+                theme_files.append(rel_theme)
+                archive.writestr(f"themes/{rel_theme}", raw_css, compress_type=zipfile.ZIP_DEFLATED)
         manifest = {
             "format": BACKUP_ARCHIVE_FORMAT, "version": 1, "createdAt": int(time.time() * 1000),
             "state": read_json_file(STATE_PATH, None), "papers": papers, "drafts": drafts,
             "attempts": read_attempts(), "mistakes": mistakes,
             "snapHistory": read_json_file(SNAP_HISTORY_PATH, []),
             "files": files, "missingFiles": missing,
+            "themeFiles": theme_files,
         }
         encoded = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
         if size + len(encoded) > MAX_ARCHIVE_BYTES:
@@ -2203,11 +2418,29 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
         or any(not isinstance(row, dict) for row in [*papers, *drafts.values(), *attempts.values(), *mistakes])
     ):
         raise ValueError("备份缺少试卷、作答、错题或附件")
+    has_theme_manifest = archive is not None and ("themeFiles" in backup)
+    raw_theme_files = backup.get("themeFiles") if has_theme_manifest else []
+    validated_theme_files: list[tuple[str, str]] = []
+    if has_theme_manifest:
+        if not isinstance(raw_theme_files, list):
+            raise ValueError("备份内的主题清单格式无效")
+        for item in raw_theme_files:
+            if not isinstance(item, str) or "/" not in item:
+                raise ValueError("备份包含无效主题路径")
+            kind_part, fname_part = item.split("/", 1)
+            if kind_part not in THEME_KINDS:
+                raise ValueError("备份包含未知主题分类")
+            clean_fname = validate_theme_filename(fname_part)
+            if clean_fname != fname_part:
+                raise ValueError("备份包含无效主题文件名")
+            validated_theme_files.append((kind_part, clean_fname))
     previous = DATA_DIR.with_name(f"{DATA_DIR.name}.before-restore-{uuid.uuid4().hex[:10]}")
     with tempfile.TemporaryDirectory(prefix=".zju-restore-", dir=DATA_DIR.parent) as tmp:
         staged = Path(tmp) / DATA_DIR.name
         (staged / PAPERS_DIR.name).mkdir(parents=True)
         (staged / FILES_DIR.name).mkdir()
+        (staged / "themes" / "colors").mkdir(parents=True, exist_ok=True)
+        (staged / "themes" / "layouts").mkdir(parents=True, exist_ok=True)
         for paper in papers:
             pid = paper.get("id")
             if (
@@ -2224,7 +2457,12 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
             raise ValueError("备份包含无效附件名称")
         if archive is not None:
             archive_names = archive.namelist()
-            if len(archive_names) != len(files) + 1 or set(archive_names) != {"manifest.json", *(f"files/{name}" for name in files)}:
+            expected_names = {
+                "manifest.json",
+                *(f"files/{name}" for name in files),
+                *(f"themes/{k}/{fn}" for k, fn in validated_theme_files),
+            }
+            if len(archive_names) != len(expected_names) or set(archive_names) != expected_names:
                 raise ValueError("备份内的附件清单与实际文件不一致")
         for name in files:
             target = staged / FILES_DIR.name / name
@@ -2245,6 +2483,16 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
             if not detected or ALLOWED_MAGIC_EXTS[Path(name).suffix][0] != detected[1]:
                 raise ValueError(f"备份附件内容与扩展名不匹配：{name}")
             target.write_bytes(raw)
+        if archive is not None and has_theme_manifest:
+            for k, fn in validated_theme_files:
+                with archive.open(f"themes/{k}/{fn}") as stream:
+                    raw_theme = stream.read(MAX_THEME_CSS_BYTES + 1)
+                if len(raw_theme) > MAX_THEME_CSS_BYTES:
+                    raise ValueError(f"备份主题文件超过体积上限：{k}/{fn}")
+                clean_css = validate_theme_css(raw_theme.decode("utf-8"))
+                (staged / "themes" / k / fn).write_text(clean_css, encoding="utf-8")
+        elif THEMES_DIR.is_dir():
+            shutil.copytree(THEMES_DIR, staged / "themes", dirs_exist_ok=True)
         if state is not None:
             old_state = read_json_file(STATE_PATH, None)
             state["revision"] = max(int(state.get("revision") or 0), int((old_state or {}).get("revision") or 0)) + 1
@@ -2500,7 +2748,7 @@ def build_grade_messages(body: dict[str, Any]) -> tuple[list[dict[str, Any]], bo
         q_paper_url = str(q.get("paperFileUrl") or "").strip()
         q_source_page = int(q.get("sourcePage") or 0)
         if q_paper_url and q_paper_url != paper_file_url:
-            if q_paper_url.endswith(".pdf") and q_source_page > 0 and pymupdf is not None:
+            if q_paper_url.endswith(".pdf") and q_source_page > 0 and has_pymupdf():
                 if (q_paper_url, q_source_page) not in attached_q_pdf_pages:
                     attached_q_pdf_pages.add((q_paper_url, q_source_page))
                     for num, url in pdf_page_images(q_paper_url, {q_source_page}).items():
@@ -3755,7 +4003,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     "visionCachedModels": cfg.get("visionCachedModels", []),
                     "textTested": cfg.get("textTested", False),
                     "visionTested": cfg.get("visionTested", False),
-                    "pdfRaster": pymupdf is not None,
+                    "pdfRaster": has_pymupdf(),
                     "compilers": {"c": bool(shutil.which("gcc")), "cpp": bool(shutil.which("g++"))},
                     "protocol": 2,
                     "version": APP_VERSION,
@@ -3885,6 +4133,47 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, info)
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/themes":
+            with DATA_LOCK:
+                listing = list_custom_themes()
+            self._send_json(HTTPStatus.OK, listing)
+            return
+
+        if path.startswith("/api/themes/"):
+            rest = path[len("/api/themes/"):]
+            parts = rest.split("/")
+            if len(parts) != 2:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "主题路径格式错误"})
+                return
+            kind, raw_name = parts[0], urllib.parse.unquote(parts[1])
+            try:
+                with DATA_LOCK:
+                    css_text, clean_target = read_custom_theme_css(kind, raw_name)
+            except FileNotFoundError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            want_dl = str((qs.get("download") or [""])[0]).lower() in ("1", "true", "yes")
+            encoded = css_text.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if want_dl:
+                ascii_fallback = re.sub(r"[^A-Za-z0-9._-]+", "_", clean_target.name) or "theme.css"
+                quoted_utf8 = urllib.parse.quote(clean_target.name, safe="")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quoted_utf8}',
+                )
+            self.end_headers()
+            self.wfile.write(encoded)
             return
 
         if path == "/api/mobile-upload/poll":
@@ -4731,7 +5020,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 })
                 paper_url = m.get("paperFileUrl") or (att.get("paper") or {}).get("fileUrl") or ""
                 src_page = int(m.get("sourcePage") or orig_q.get("sourcePage") or 0)
-                if paper_url.endswith(".pdf") and src_page > 0 and pymupdf is not None:
+                if paper_url.endswith(".pdf") and src_page > 0 and has_pymupdf():
                     for num, img_data in pdf_page_images(paper_url, {src_page}).items():
                         has_images = True
                         parts.append({"type": "text", "text": f"[原卷 PDF 第 {num} 页]"})
@@ -5650,6 +5939,17 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, "entry": entry, "history": history})
                 return
 
+            if path == "/api/themes/import":
+                kind = str(body.get("kind") or "").strip()
+                filename = str(body.get("filename") or "").strip()
+                css_text = body.get("css")
+                if not isinstance(css_text, str):
+                    raise ValueError("缺少 CSS 文本内容")
+                with DATA_LOCK:
+                    meta = save_custom_theme_css(kind, filename, css_text)
+                self._send_json(HTTPStatus.OK, {"ok": True, "theme": meta})
+                return
+
             if path == "/api/cleanup":
                 removed_papers = 0
                 removed_mistakes = 0
@@ -5827,6 +6127,22 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True, "history": kept_h})
             return
 
+        if path.startswith("/api/themes/"):
+            rest = path[len("/api/themes/"):]
+            parts = rest.split("/")
+            if len(parts) != 2:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "主题路径格式错误"})
+                return
+            kind, raw_name = parts[0], urllib.parse.unquote(parts[1])
+            try:
+                with DATA_LOCK:
+                    deleted = delete_custom_theme_css(kind, raw_name)
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted})
+            return
+
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
 
 
@@ -5966,6 +6282,15 @@ def main() -> None:
         ACTIVE_SERVER = httpd
         serving = threading.Thread(target=httpd.serve_forever, daemon=True)
         serving.start()
+
+    def _bg_auto_backup() -> None:
+        try:
+            with DATA_LOCK:
+                maybe_auto_backup()
+        except Exception as exc:
+            print(f"自动备份跳过：{exc}", file=sys.stderr)
+
+    threading.Thread(target=_bg_auto_backup, daemon=True).start()
     print("======================================================")
     print("  ZJU 大一学习规划看板 · AI 模拟考场本地服务")
     print("======================================================")
@@ -5974,7 +6299,7 @@ def main() -> None:
     print("使用期间请保持本窗口开启；按 Ctrl+C 可停止服务。")
 
     if not no_browser:
-        threading.Timer(0.45, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.05, lambda: webbrowser.open(url)).start()
 
     try:
         serving.join()

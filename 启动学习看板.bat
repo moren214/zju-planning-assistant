@@ -3,7 +3,23 @@ setlocal
 set "ZJU_APP_DIR=%~dp0"
 set PYTHONUTF8=1
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir=$env:ZJU_APP_DIR.TrimEnd('\'); if($dir -imatch '\\Temp\\(Rar.|7z|Temp\d+_|wz|BNZ)'){ exit 102 }; $py=Join-Path $dir 'server.py'; if(-not (Test-Path -LiteralPath $py)){ $cands=Get-ChildItem -LiteralPath $dir -File -Filter '*.py' | Sort-Object Name; $hit=$cands | Where-Object { try{ (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) -match 'StudyPlannerHandler' }catch{ $false } } | Select-Object -First 1; if(-not $hit){ $hit=$cands | Select-Object -First 1 }; if($hit){ $py=$hit.FullName } }; if(-not (Test-Path -LiteralPath $py)){ exit 102 }; $gui=Get-Command pythonw -ErrorAction SilentlyContinue; if(-not $gui){ $gui=Get-Command pyw -ErrorAction SilentlyContinue }; if(-not $gui){ exit 103 }; $want=(Get-FileHash -LiteralPath $py -Algorithm SHA256).Hash.Substring(0,16).ToLower(); $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$gui.Source; $psi.Arguments=([char]34 + $py + [char]34); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; [System.Diagnostics.Process]::Start($psi) | Out-Null; $deadline=(Get-Date).AddSeconds(10); $ok=$false; while((Get-Date) -lt $deadline){ foreach($p in 8765..8784){ $c=$null; $req=$null; $resp=$null; $sr=$null; try{ $c=New-Object System.Net.Sockets.TcpClient; if($c.ConnectAsync('127.0.0.1',$p).Wait(80) -and $c.Connected){ $c.Close(); $req=[System.Net.WebRequest]::Create('http://127.0.0.1:'+$p+'/api/health'); $req.Proxy=$null; $req.Timeout=1000; $resp=$req.GetResponse(); if([int]$resp.StatusCode -eq 200){ $sr=New-Object System.IO.StreamReader($resp.GetResponseStream(),[Text.Encoding]::UTF8); $h=($sr.ReadToEnd() | ConvertFrom-Json); if($h.serverHash -eq $want){ $ok=$true; break } } } }catch{} finally{ if($sr){ $sr.Dispose() }; if($resp){ $resp.Dispose() }; if($c){ $c.Dispose() } } }; if($ok){ break }; Start-Sleep -Milliseconds 150 }; if(-not $ok){ exit 1 }"
+set "ZJU_PRELAUNCHED="
+set "ZJU_PYW="
+echo "%ZJU_APP_DIR%" | findstr /I /R "\\Temp\\Rar\. \\Temp\\7z \\Temp\\Temp[0-9]*_ \\Temp\\wz \\Temp\\BNZ" >nul
+if errorlevel 1 if exist "%ZJU_APP_DIR%server.py" (
+    for /f "delims=" %%P in ('where pythonw 2^>nul') do (
+        if not defined ZJU_PYW (
+            echo "%%~P" | findstr /I /C:"WindowsApps" >nul
+            if errorlevel 1 if exist "%%~P" set "ZJU_PYW=%%~P"
+        )
+    )
+)
+if defined ZJU_PYW (
+    start "" /D "%ZJU_APP_DIR:~0,-1%" "%ZJU_PYW%" "%ZJU_APP_DIR%server.py"
+    set "ZJU_PRELAUNCHED=1"
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$dir=$env:ZJU_APP_DIR.TrimEnd('\'); if($dir -imatch '\\Temp\\(Rar.|7z|Temp\d+_|wz|BNZ)'){ exit 102 }; $py=Join-Path $dir 'server.py'; if(-not (Test-Path -LiteralPath $py)){ $cands=Get-ChildItem -LiteralPath $dir -File -Filter '*.py' | Sort-Object Name; $hit=$cands | Where-Object { try{ (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8) -match 'StudyPlannerHandler' }catch{ $false } } | Select-Object -First 1; if(-not $hit){ $hit=$cands | Select-Object -First 1 }; if($hit){ $py=$hit.FullName } }; if(-not (Test-Path -LiteralPath $py)){ exit 102 }; if($env:ZJU_PRELAUNCHED -ne '1'){ $gui=Get-Command pythonw -ErrorAction SilentlyContinue; if(-not $gui){ $gui=Get-Command pyw -ErrorAction SilentlyContinue }; if(-not $gui){ exit 103 }; $psi=New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName=$gui.Source; $psi.Arguments=([char]34 + $py + [char]34); $psi.WorkingDirectory=$dir; $psi.UseShellExecute=$false; [System.Diagnostics.Process]::Start($psi) | Out-Null }; $want=(Get-FileHash -LiteralPath $py -Algorithm SHA256).Hash.Substring(0,16).ToLower(); $ipProps=[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); $deadline=(Get-Date).AddSeconds(10); $ok=$false; while((Get-Date) -lt $deadline){ $ports=$ipProps.GetActiveTcpListeners() | Where-Object { $_.Port -ge 8765 -and $_.Port -le 8784 } | Select-Object -ExpandProperty Port -Unique; foreach($p in $ports){ $req=$null; $resp=$null; $sr=$null; try{ $req=[System.Net.WebRequest]::Create('http://127.0.0.1:'+$p+'/api/health'); $req.Proxy=$null; $req.Timeout=800; $resp=$req.GetResponse(); if([int]$resp.StatusCode -eq 200){ $sr=New-Object System.IO.StreamReader($resp.GetResponseStream(),[Text.Encoding]::UTF8); $h=($sr.ReadToEnd() | ConvertFrom-Json); if($h.serverHash -eq $want){ $ok=$true; break } } }catch{} finally{ if($sr){ $sr.Dispose() }; if($resp){ $resp.Dispose() } } }; if($ok){ break }; Start-Sleep -Milliseconds 50 }; if(-not $ok){ exit 1 }"
 set "BG_RC=%ERRORLEVEL%"
 if "%BG_RC%"=="0" exit /b 0
 if "%BG_RC%"=="103" goto :foreground

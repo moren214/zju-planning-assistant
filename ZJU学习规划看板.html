@@ -1,63 +1,318 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="light" data-color-theme="classic-gray" data-layout="classic">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ZJU 大一学习规划 · 极简工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%231e3a8a'/%3E%3Cstop offset='50%25' stop-color='%232557d6'/%3E%3Cstop offset='100%25' stop-color='%230f766e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='58' height='58' rx='14' fill='url(%23g)'/%3E%3Cpath d='M16 22 H35 L17 43 H36' fill='none' stroke='%23ffffff' stroke-width='5.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M36 41 Q43 32 48 20' fill='none' stroke='%23a7f3d0' stroke-width='4.2' stroke-linecap='round'/%3E%3Ccircle cx='48' cy='20' r='4' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      var uiKey = 'zju_study_planner_clean_v1_ui';
+      var builtinColors = {
+        'classic-gray': 'light', 'celadon-mist': 'light', 'morning-violet': 'light',
+        'sakura-blush': 'light', 'apricot-dusk': 'light', 'misty-denim': 'light',
+        'deep-aurora': 'dark', 'graphite-gold': 'dark', 'forest-dusk': 'dark'
+      };
+      var builtinLayouts = { 'classic': 1, 'minimal': 1, 'compact': 1 };
+      var saved = {};
+      try { saved = JSON.parse(localStorage.getItem(uiKey)) || {}; } catch (e) {}
+      var params = new URLSearchParams(location.search);
+      if (params.get('theme') === 'default') {
+        saved.colorTheme = 'classic-gray';
+        saved.layoutStyle = 'classic';
+        saved.colorBase = 'light';
+        try { localStorage.setItem(uiKey, JSON.stringify(saved)); } catch (e) {}
+        window.__zjuThemeReset = true;
+        params.delete('theme');
+        var q = params.toString();
+        history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+      }
+      var ct = typeof saved.colorTheme === 'string' && (builtinColors[saved.colorTheme] || saved.colorTheme.indexOf('custom:colors:') === 0)
+        ? saved.colorTheme : 'classic-gray';
+      var lt = typeof saved.layoutStyle === 'string' && (builtinLayouts[saved.layoutStyle] || saved.layoutStyle.indexOf('custom:layouts:') === 0)
+        ? saved.layoutStyle : 'classic';
+      var base = builtinColors[ct] || (saved.colorBase === 'dark' ? 'dark' : 'light');
+      var root = document.documentElement;
+      root.dataset.colorTheme = ct;
+      root.dataset.layout = lt;
+      root.dataset.theme = base;
+    })();
+  </script>
   <style>
-    :root {
+    :where(:root),
+    html[data-color-theme="classic-gray"] {
       color-scheme: light;
-      --bg: #f8f9fb;
+      --bg: #f9fafc;
       --surface: #ffffff;
-      --surface-2: #f4f6f9;
-      --surface-hover: #edf0f5;
-      --sidebar: #f5f6f8;
-      --text: #111827;
-      --text-2: #4b5563;
-      --text-3: #64748b;
-      --placeholder: #8a94a6;
-      --control-border: #d0d7e2;
-      --control-border-hover: #94a3b8;
-      --border: #e6e9ef;
-      --border-soft: #f0f2f6;
-      --calc: #2557d6;
-      --calc-soft: rgba(37, 87, 214, 0.09);
-      --python: #0f766e;
-      --python-soft: rgba(15, 118, 110, 0.09);
-      --warn: #b45309;
-      --warn-soft: rgba(180, 83, 9, 0.09);
-      --ok: #15803d;
-      --danger: #b91c1c;
+      --surface-2: #f2f5f9;
+      --surface-hover: #e8edf4;
+      --sidebar: #eef2f6;
+      --text: #182230;
+      --text-2: #4b5869;
+      --text-3: #6c7a8d;
+      --placeholder: #8a97a8;
+      --control-border: #cfd7e3;
+      --control-border-hover: #9ba8ba;
+      --border: #e3e8ef;
+      --border-soft: #eef2f6;
+      --accent: #345b8c;
+      --accent-fg: #ffffff;
+      --accent-soft: rgba(52, 91, 140, 0.11);
+      --calc: #345b8c;
+      --calc-soft: rgba(52, 91, 140, 0.10);
+      --python: #416b5c;
+      --python-soft: rgba(65, 107, 92, 0.11);
+      --warn: #9a6b35;
+      --warn-soft: rgba(154, 107, 53, 0.11);
+      --ok: #386e56;
+      --ok-soft: rgba(56, 110, 86, 0.11);
+      --danger: #a84848;
+      --danger-soft: rgba(168, 72, 72, 0.11);
       --radius: 12px;
       --radius-sm: 8px;
       --font: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
       --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
     }
 
-    html[data-theme="dark"] {
+    :where(html[data-theme="dark"]),
+    html[data-color-theme="deep-aurora"] {
       color-scheme: dark;
-      --bg: #0d1117;
-      --surface: #131922;
-      --surface-2: #19212c;
-      --surface-hover: #1f2937;
-      --sidebar: #10151d;
-      --text: #e6edf3;
-      --text-2: #9ca3af;
-      --text-3: #a7b2c3;
-      --placeholder: #7c8799;
-      --control-border: #334155;
-      --control-border-hover: #475569;
-      --border: #232c3a;
-      --border-soft: #1b2330;
-      --calc: #60a5fa;
-      --calc-soft: rgba(96, 165, 250, 0.12);
-      --python: #2dd4bf;
-      --python-soft: rgba(45, 212, 191, 0.12);
-      --warn: #fbbf24;
-      --warn-soft: rgba(251, 191, 36, 0.11);
-      --ok: #4ade80;
-      --danger: #f87171;
+      --bg: #151a24;
+      --surface: #1b2230;
+      --surface-2: #222b3c;
+      --surface-hover: #293448;
+      --sidebar: #1c2331;
+      --text: #e3eaf3;
+      --text-2: #9facbf;
+      --text-3: #7e8da3;
+      --placeholder: #657388;
+      --control-border: #334056;
+      --control-border-hover: #4b5d7a;
+      --border: #273144;
+      --border-soft: #202838;
+      --accent: #5b9ec9;
+      --accent-fg: #0e1621;
+      --accent-soft: rgba(91, 158, 201, 0.16);
+      --calc: #76b2d8;
+      --calc-soft: rgba(118, 178, 216, 0.15);
+      --python: #85bfb0;
+      --python-soft: rgba(133, 191, 176, 0.15);
+      --warn: #d4b072;
+      --warn-soft: rgba(212, 176, 114, 0.14);
+      --ok: #7fc2a8;
+      --ok-soft: rgba(127, 194, 168, 0.14);
+      --danger: #d48488;
+      --danger-soft: rgba(212, 132, 136, 0.15);
+    }
+
+    html[data-color-theme="celadon-mist"] {
+      color-scheme: light;
+      --bg: #f3f8f6;
+      --surface: #fafdfb;
+      --surface-2: #e9f2ee;
+      --surface-hover: #dfece7;
+      --sidebar: #e3efea;
+      --text: #1c2c28;
+      --text-2: #4a5e58;
+      --text-3: #6c807a;
+      --placeholder: #8a9d97;
+      --control-border: #c5d8d1;
+      --control-border-hover: #96b4aa;
+      --border: #d7e6e0;
+      --border-soft: #e7f1ed;
+      --accent: #2e6b5e;
+      --accent-fg: #f8fcfa;
+      --accent-soft: rgba(46, 107, 94, 0.12);
+      --calc: #3c6578;
+      --calc-soft: rgba(60, 101, 120, 0.11);
+      --python: #2e6b5e;
+      --python-soft: rgba(46, 107, 94, 0.12);
+      --warn: #8d6d43;
+      --warn-soft: rgba(141, 109, 67, 0.12);
+      --ok: #2e6b5e;
+      --ok-soft: rgba(46, 107, 94, 0.12);
+      --danger: #a35252;
+      --danger-soft: rgba(163, 82, 82, 0.11);
+    }
+
+    html[data-color-theme="morning-violet"] {
+      color-scheme: light;
+      --bg: #f7f5fb;
+      --surface: #fcfbfe;
+      --surface-2: #efebf7;
+      --surface-hover: #e6e0f3;
+      --sidebar: #ebe6f5;
+      --text: #231f33;
+      --text-2: #534d68;
+      --text-3: #756f8a;
+      --placeholder: #948ea8;
+      --control-border: #d3cce3;
+      --control-border-hover: #a89dc5;
+      --border: #e2dcf0;
+      --border-soft: #eee9f7;
+      --accent: #6a5fa8;
+      --accent-fg: #ffffff;
+      --accent-soft: rgba(106, 95, 168, 0.12);
+      --calc: #6a5fa8;
+      --calc-soft: rgba(106, 95, 168, 0.11);
+      --python: #436a53;
+      --python-soft: rgba(67, 106, 83, 0.11);
+      --warn: #946848;
+      --warn-soft: rgba(148, 104, 72, 0.11);
+      --ok: #436a53;
+      --ok-soft: rgba(67, 106, 83, 0.11);
+      --danger: #a8546a;
+      --danger-soft: rgba(168, 84, 106, 0.11);
+    }
+
+    html[data-color-theme="graphite-gold"] {
+      color-scheme: dark;
+      --bg: #191a1d;
+      --surface: #202226;
+      --surface-2: #272a2f;
+      --surface-hover: #30343a;
+      --sidebar: #222428;
+      --text: #e7e5e0;
+      --text-2: #a5a29b;
+      --text-3: #83807a;
+      --placeholder: #6a6761;
+      --control-border: #3a3d44;
+      --control-border-hover: #545861;
+      --border: #2c2f35;
+      --border-soft: #24262b;
+      --accent: #cfa96e;
+      --accent-fg: #1a1712;
+      --accent-soft: rgba(207, 169, 110, 0.16);
+      --calc: #cfa96e;
+      --calc-soft: rgba(207, 169, 110, 0.15);
+      --python: #96b088;
+      --python-soft: rgba(150, 176, 136, 0.15);
+      --warn: #d4a66a;
+      --warn-soft: rgba(212, 166, 106, 0.14);
+      --ok: #96b088;
+      --ok-soft: rgba(150, 176, 136, 0.14);
+      --danger: #cf827e;
+      --danger-soft: rgba(207, 130, 126, 0.15);
+    }
+
+    html[data-color-theme="sakura-blush"] {
+      color-scheme: light;
+      --bg: #faf0f3;
+      --surface: #fff9fa;
+      --surface-2: #f4e3e8;
+      --surface-hover: #edd6dd;
+      --sidebar: #f2dde3;
+      --text: #2e1f24;
+      --text-2: #614951;
+      --text-3: #836972;
+      --placeholder: #a0868e;
+      --control-border: #dec4cc;
+      --control-border-hover: #be9ba6;
+      --border: #e8d2d9;
+      --border-soft: #f2e1e6;
+      --accent: #b25870;
+      --accent-fg: #ffffff;
+      --accent-soft: rgba(178, 88, 112, 0.13);
+      --calc: #9c4d64;
+      --calc-soft: rgba(156, 77, 100, 0.12);
+      --python: #4e7a67;
+      --python-soft: rgba(78, 122, 103, 0.12);
+      --warn: #9b6c42;
+      --warn-soft: rgba(155, 108, 66, 0.12);
+      --ok: #4e7a67;
+      --ok-soft: rgba(78, 122, 103, 0.12);
+      --danger: #b04b5e;
+      --danger-soft: rgba(176, 75, 94, 0.12);
+    }
+
+    html[data-color-theme="apricot-dusk"] {
+      color-scheme: light;
+      --bg: #f6e9da;
+      --surface: #fdf7f0;
+      --surface-2: #efe0ce;
+      --surface-hover: #e7d3bc;
+      --sidebar: #ebd7c1;
+      --text: #2c2018;
+      --text-2: #5c4739;
+      --text-3: #7e6656;
+      --placeholder: #9b8372;
+      --control-border: #d7b99c;
+      --control-border-hover: #b69374;
+      --border: #e3cab0;
+      --border-soft: #eee0d0;
+      --accent: #ad5836;
+      --accent-fg: #fffaf5;
+      --accent-soft: rgba(173, 88, 54, 0.13);
+      --calc: #3f6372;
+      --calc-soft: rgba(63, 99, 114, 0.13);
+      --python: #476c54;
+      --python-soft: rgba(71, 108, 84, 0.13);
+      --warn: #9f6129;
+      --warn-soft: rgba(159, 97, 41, 0.13);
+      --ok: #476c54;
+      --ok-soft: rgba(71, 108, 84, 0.13);
+      --danger: #aa4640;
+      --danger-soft: rgba(170, 70, 64, 0.13);
+    }
+
+    html[data-color-theme="misty-denim"] {
+      color-scheme: light;
+      --bg: #d1deec;
+      --surface: #e8eff7;
+      --surface-2: #c5d5e6;
+      --surface-hover: #b6c9de;
+      --sidebar: #bfd0e2;
+      --text: #14202e;
+      --text-2: #35495e;
+      --text-3: #51667c;
+      --placeholder: #6e8399;
+      --control-border: #9bb1c7;
+      --control-border-hover: #7390ad;
+      --border: #aec2d6;
+      --border-soft: #c2d2e3;
+      --accent: #224670;
+      --accent-fg: #f4f8fc;
+      --accent-soft: rgba(34, 70, 112, 0.15);
+      --calc: #224670;
+      --calc-soft: rgba(34, 70, 112, 0.14);
+      --python: #2f5e52;
+      --python-soft: rgba(47, 94, 82, 0.14);
+      --warn: #8b5933;
+      --warn-soft: rgba(139, 89, 51, 0.15);
+      --ok: #2f5e52;
+      --ok-soft: rgba(47, 94, 82, 0.14);
+      --danger: #983d46;
+      --danger-soft: rgba(152, 61, 70, 0.14);
+    }
+
+    html[data-color-theme="forest-dusk"] {
+      color-scheme: dark;
+      --bg: #172320;
+      --surface: #1d2b27;
+      --surface-2: #243530;
+      --surface-hover: #2c403a;
+      --sidebar: #1f2f2b;
+      --text: #e1ece7;
+      --text-2: #9eb3aa;
+      --text-3: #7d948b;
+      --placeholder: #627870;
+      --control-border: #334942;
+      --control-border-hover: #49665c;
+      --border: #2a3d37;
+      --border-soft: #22322d;
+      --accent: #6fb49c;
+      --accent-fg: #10201b;
+      --accent-soft: rgba(111, 180, 156, 0.17);
+      --calc: #7eb8a8;
+      --calc-soft: rgba(126, 184, 168, 0.16);
+      --python: #86c096;
+      --python-soft: rgba(134, 192, 150, 0.16);
+      --warn: #cfb278;
+      --warn-soft: rgba(207, 178, 120, 0.15);
+      --ok: #7fc4a2;
+      --ok-soft: rgba(127, 196, 162, 0.15);
+      --danger: #d48682;
+      --danger-soft: rgba(212, 134, 130, 0.16);
     }
 
     * { box-sizing: border-box; }
@@ -172,10 +427,11 @@
     }
 
     .nav-item.active {
-      background: var(--surface);
-      border-color: var(--border);
-      color: var(--text);
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent);
       font-weight: 650;
+      box-shadow: inset 3px 0 0 var(--accent);
     }
 
     .week-nav {
@@ -366,15 +622,15 @@
     }
 
     .btn-primary {
-      background: var(--text);
-      border-color: var(--text);
-      color: var(--bg);
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
     }
 
     .btn-primary:hover {
       opacity: 0.9;
-      background: var(--text);
-      color: var(--bg);
+      background: var(--accent);
+      color: var(--accent-fg);
     }
 
     .btn-planb.active {
@@ -1341,10 +1597,12 @@
     a.btn { text-decoration: none; }
     .today-grid { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 14px; margin: 0 0 18px; }
     .today-card { display: grid; gap: 10px; align-content: start; margin: 0; min-width: 0; }
-    .today-card:first-child { border-top: 2px solid var(--calc); }
-    .today-card h2 { font-size: 12.5px; font-weight: 600; color: var(--text-3); letter-spacing: 0.02em; }
+    .today-card-main { display: grid; gap: 10px; align-content: start; min-width: 0; }
+    .today-card:first-child { border-top: 2px solid var(--accent); }
+    .today-card h2 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text-3); letter-spacing: 0.02em; }
     .today-card .btn { justify-self: start; }
-    .today-card > p { font-size: 15px; font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+    .today-card-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+    .minimal-summary-strip { display: none; }
     .onboarding-card { margin: 0 0 14px; border-top: 2px solid var(--calc); display: grid; gap: 12px; }
     .onboarding-card[hidden] { display: none; }
     .onboarding-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -1356,9 +1614,8 @@
     .onboarding-body strong { font-size: 13.5px; }
     .onboarding-body .field-note { line-height: 1.5; margin: 0; }
     .pri-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); margin-right: 6px; font-weight: 650; }
-    .pri-tag.urgent { background: rgba(185, 28, 28, 0.11); color: var(--danger); }
+    .pri-tag.urgent { background: var(--danger-soft); color: var(--danger); }
     .pri-tag.important { background: var(--warn-soft); color: var(--warn); }
-    html[data-theme="dark"] .pri-tag.urgent { background: rgba(248, 113, 113, 0.16); }
     #weekFilterBar { flex-wrap: wrap; }
     .quick-task select { min-height: 34px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); padding: 4px 6px; max-width: 130px; }
     .today-split { display: grid; gap: 7px; }
@@ -1628,9 +1885,8 @@
     .mistake-batch-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; margin: 6px 0 10px; border: 1px solid var(--calc); border-radius: 8px; background: var(--calc-soft); font-size: 13px; }
     .mistake-batch-bar[hidden] { display: none; }
     .mistake-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-weight: 600; vertical-align: middle; }
-    .mistake-tag.due { background: rgba(185, 28, 28, 0.11); color: var(--danger); }
+    .mistake-tag.due { background: var(--danger-soft); color: var(--danger); }
     .mistake-tag.err { background: var(--warn-soft); color: var(--warn); }
-    html[data-theme="dark"] .mistake-tag.due { background: rgba(248, 113, 113, 0.16); }
     .mistake-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12.5px; color: var(--text-2); margin: 3px 0 2px; line-height: 1.45; }
     .search-hit { background: var(--warn-soft); color: inherit; padding: 0 2px; border-radius: 3px; }
     .error-type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -1782,8 +2038,8 @@
       display: inline-flex; align-items: center; gap: 4px;
     }
     .snap-q-chip:hover { border-color: var(--calc); }
-    .snap-q-chip.is-correct { border-color: var(--ok); color: var(--ok); background: rgba(21, 128, 61, 0.08); }
-    .snap-q-chip.is-wrong { border-color: var(--danger); color: var(--danger); background: rgba(185, 28, 28, 0.09); font-weight: 650; }
+    .snap-q-chip.is-correct { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+    .snap-q-chip.is-wrong { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); font-weight: 650; }
     .snap-q-chip.is-partial, .snap-q-chip.is-uncertain { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); font-weight: 600; }
     .snap-q-chip.is-running { border-color: var(--calc); color: var(--calc); background: var(--calc-soft); }
     .snap-q-chip.is-failed { border-style: dashed; border-color: var(--danger); color: var(--danger); }
@@ -1800,8 +2056,8 @@
       display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
       font-size: 11.5px; font-weight: 650; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
     }
-    .snap-badge.ok { color: var(--ok); border-color: var(--ok); background: rgba(21, 128, 61, 0.08); }
-    .snap-badge.wrong { color: var(--danger); border-color: var(--danger); background: rgba(185, 28, 28, 0.09); }
+    .snap-badge.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+    .snap-badge.wrong { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
     .snap-badge.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
     .snap-badge.imported { color: var(--calc); border-color: var(--calc); background: var(--calc-soft); }
     .snap-error-step {
@@ -1862,7 +2118,537 @@
     @media (max-width: 820px) {
       .snap-slots-grid { grid-template-columns: 1fr; }
     }
+
+    /* Built-in Layout Style: Minimal Focus */
+    html[data-layout="minimal"] .sidebar {
+      border-right-color: var(--border-soft);
+    }
+    html[data-layout="minimal"] .main {
+      padding: 36px 48px 56px;
+      max-width: 1020px;
+    }
+    html[data-layout="minimal"] .top-row {
+      margin-bottom: 24px;
+    }
+    html[data-layout="minimal"] .top-title h1 {
+      font-size: 25px;
+      letter-spacing: -0.02em;
+    }
+    html[data-layout="minimal"] .minimal-summary-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 14px;
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--text-3);
+    }
+    html[data-layout="minimal"] .minimal-summary-link {
+      background: transparent;
+      border: none;
+      padding: 0;
+      font: inherit;
+      color: var(--text-2);
+      cursor: pointer;
+      text-decoration: none;
+    }
+    html[data-layout="minimal"] .minimal-summary-link:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+    html[data-layout="minimal"] .minimal-summary-sep {
+      color: var(--border);
+      user-select: none;
+    }
+    html[data-layout="minimal"] .today-grid {
+      grid-template-columns: 1fr;
+      margin-bottom: 24px;
+    }
+    html[data-layout="minimal"] .today-grid > .today-card:not(:first-child) {
+      display: none;
+    }
+    html[data-layout="minimal"] .today-grid > .today-card:first-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 24px;
+      border-top: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: none;
+    }
+    html[data-layout="minimal"] .today-grid > .today-card:first-child .today-card-main {
+      flex: 1 1 320px;
+      gap: 6px;
+    }
+    html[data-layout="minimal"] .today-grid > .today-card:first-child .today-card-title {
+      font-size: 16px;
+    }
+    html[data-layout="minimal"] .today-grid > .today-card:first-child .today-card-actions {
+      flex-shrink: 0;
+    }
+    html[data-layout="minimal"] .week-surface {
+      border-color: transparent;
+      background: transparent;
+    }
+    html[data-layout="minimal"] .tile {
+      border-color: var(--border-soft);
+      box-shadow: none;
+    }
+    html[data-layout="minimal"] .canvas-head {
+      padding: 10px 4px 14px;
+      border-bottom-color: var(--border-soft);
+    }
+    html[data-layout="minimal"] .quick-task {
+      margin: 14px 4px 16px;
+    }
+    html[data-layout="minimal"] .task-row {
+      padding: 13px 8px;
+      border-top-color: var(--border-soft);
+    }
+    html[data-layout="minimal"] .task-row[data-task] {
+      padding-inline: 8px;
+    }
+    html[data-layout="minimal"] #tab-curves .top-meta,
+    html[data-layout="minimal"] #tab-gpa .top-meta,
+    html[data-layout="minimal"] .snap-slot-hint,
+    html[data-layout="minimal"] .onboarding-step .field-note {
+      display: none;
+    }
+
+    /* Built-in Layout Style: Compact Pro */
+    html[data-layout="compact"] .sidebar {
+      width: 200px;
+      padding: 12px 10px;
+    }
+    html[data-layout="compact"] .nav-item {
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    html[data-layout="compact"] .week-item {
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    html[data-layout="compact"] .main {
+      padding: 18px 24px 32px;
+      max-width: 1280px;
+    }
+    html[data-layout="compact"] .top-row {
+      margin-bottom: 12px;
+      gap: 10px;
+    }
+    html[data-layout="compact"] .top-title h1 {
+      font-size: 19px;
+    }
+    html[data-layout="compact"] .top-meta {
+      margin-top: 2px;
+      font-size: 12.5px;
+    }
+    html[data-layout="compact"] .today-grid {
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    html[data-layout="compact"] .today-card {
+      padding: 11px 14px;
+      gap: 6px;
+    }
+    html[data-layout="compact"] .today-card-main {
+      gap: 4px;
+    }
+    html[data-layout="compact"] .today-card h2 {
+      font-size: 11.5px;
+    }
+    html[data-layout="compact"] .today-card-title {
+      font-size: 13.5px;
+      line-height: 1.35;
+    }
+    html[data-layout="compact"] .today-card .btn {
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+    html[data-layout="compact"] .week-surface {
+      max-width: 1240px !important;
+    }
+    html[data-layout="compact"] .canvas-head {
+      padding: 9px 14px;
+    }
+    html[data-layout="compact"] .quick-task {
+      margin: 8px 14px;
+      gap: 6px;
+    }
+    html[data-layout="compact"] .task-row {
+      padding: 6px 8px;
+      gap: 8px;
+    }
+    html[data-layout="compact"] .row-title {
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    html[data-layout="compact"] .row-sub {
+      margin-top: 1px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    html[data-layout="compact"] .tile {
+      padding: 12px 14px;
+    }
+    html[data-layout="compact"] table.clean-table th,
+    html[data-layout="compact"] table.clean-table td {
+      padding: 6px 8px;
+      font-size: 12.5px;
+    }
+    @media (max-width: 760px) {
+      html[data-layout="minimal"] .main {
+        padding: 18px 16px 36px;
+      }
+      html[data-layout="minimal"] .today-grid > .today-card:first-child {
+        padding: 14px 16px;
+      }
+      html[data-layout="compact"] .sidebar {
+        width: 100%;
+      }
+    }
+
+    /* Protected Appearance & Theme Dialog (Isolated against broken custom CSS) */
+    dialog#appearanceDialog:not([open]) {
+      display: none !important;
+    }
+    dialog#appearanceDialog[open] {
+      display: block !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+      z-index: 9999 !important;
+      width: min(760px, 94vw) !important;
+      max-width: 94vw !important;
+      max-height: 88vh !important;
+      overflow-y: auto !important;
+      margin: auto !important;
+      padding: 20px 22px !important;
+      border-radius: 14px !important;
+      border: 1px solid #cfd7e3 !important;
+      background: #ffffff !important;
+      color: #182230 !important;
+      font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif !important;
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+      box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18) !important;
+    }
+    html[data-theme="dark"] dialog#appearanceDialog[open] {
+      border-color: #334056 !important;
+      background: #1b2230 !important;
+      color: #e3eaf3 !important;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5) !important;
+    }
+    dialog#appearanceDialog::backdrop {
+      background: rgba(15, 23, 42, 0.42) !important;
+    }
+    #appearanceDialog .dialog-head {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 10px !important;
+      flex-wrap: wrap !important;
+      margin-bottom: 14px !important;
+      padding-bottom: 10px !important;
+      border-bottom: 1px solid rgba(128, 140, 160, 0.22) !important;
+    }
+    #appearanceDialog h2 {
+      margin: 0 !important;
+      font-size: 17px !important;
+      font-weight: 700 !important;
+      color: inherit !important;
+    }
+    #appearanceDialog .ap-section {
+      margin-top: 16px !important;
+    }
+    #appearanceDialog .ap-sec-head {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      flex-wrap: wrap !important;
+      margin-bottom: 10px !important;
+    }
+    #appearanceDialog .ap-sec-title {
+      font-size: 13.5px !important;
+      font-weight: 650 !important;
+      color: inherit !important;
+    }
+    .ap-title-wrap {
+      display: flex !important;
+      align-items: center !important;
+      gap: 10px !important;
+      flex-wrap: wrap !important;
+    }
+    .ap-current-pill {
+      font-size: 12px !important;
+      padding: 2px 9px !important;
+      border-radius: 999px !important;
+      background: rgba(52, 91, 140, 0.1) !important;
+      color: #345b8c !important;
+      font-weight: 600 !important;
+    }
+    html[data-theme="dark"] .ap-current-pill {
+      background: rgba(91, 158, 201, 0.16) !important;
+      color: #8cc2e6 !important;
+    }
+    .ap-tabs {
+      display: inline-flex !important;
+      gap: 4px !important;
+      padding: 3px !important;
+      border-radius: 9px !important;
+      background: rgba(128, 140, 160, 0.12) !important;
+      margin-bottom: 14px !important;
+    }
+    .ap-tab {
+      border: none !important;
+      background: transparent !important;
+      color: inherit !important;
+      opacity: 0.72 !important;
+      padding: 6px 14px !important;
+      border-radius: 7px !important;
+      font-size: 13px !important;
+      font-weight: 600 !important;
+      cursor: pointer !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+    }
+    .ap-tab.active {
+      background: #ffffff !important;
+      opacity: 1 !important;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12) !important;
+    }
+    html[data-theme="dark"] .ap-tab.active {
+      background: #273144 !important;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+    }
+    .ap-tab-count {
+      font-size: 11px !important;
+      opacity: 0.72 !important;
+      font-weight: 500 !important;
+    }
+    #appearanceDialog [hidden] {
+      display: none !important;
+    }
+    .appearance-color-grid {
+      display: grid !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 8px !important;
+    }
+    @media (max-width: 440px) {
+      .appearance-color-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+    }
+    .theme-card.compact-color {
+      padding: 8px 9px !important;
+      gap: 6px !important;
+    }
+    .swatch-strip {
+      display: grid !important;
+      grid-template-columns: 1.4fr 1.1fr 1fr 0.8fr !important;
+      height: 22px !important;
+      border-radius: 6px !important;
+      overflow: hidden !important;
+      border: 1px solid rgba(128, 140, 160, 0.28) !important;
+    }
+    .swatch-seg {
+      height: 100% !important;
+      min-width: 0 !important;
+    }
+    .ap-custom-box {
+      margin-top: 14px !important;
+      padding-top: 12px !important;
+      border-top: 1px dashed rgba(128, 140, 160, 0.28) !important;
+    }
+    .ap-empty-note {
+      margin: 0 !important;
+      font-size: 12px !important;
+      opacity: 0.72 !important;
+    }
+    #appearanceDialog .btn {
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 5px !important;
+      padding: 6px 11px !important;
+      border-radius: 8px !important;
+      border: 1px solid rgba(128, 140, 160, 0.35) !important;
+      background: rgba(128, 140, 160, 0.08) !important;
+      color: inherit !important;
+      font-size: 12.5px !important;
+      font-weight: 550 !important;
+      cursor: pointer !important;
+      text-decoration: none !important;
+    }
+    #appearanceDialog .btn:hover {
+      background: rgba(128, 140, 160, 0.16) !important;
+    }
+    #appearanceDialog .btn-primary {
+      background: #345b8c !important;
+      border-color: #345b8c !important;
+      color: #ffffff !important;
+    }
+    html[data-theme="dark"] #appearanceDialog .btn-primary {
+      background: #5b9ec9 !important;
+      border-color: #5b9ec9 !important;
+      color: #0e1621 !important;
+    }
+    .appearance-grid {
+      display: grid !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+    }
+    @media (max-width: 660px) {
+      .appearance-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+    }
+    .theme-card {
+      position: relative !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 8px !important;
+      padding: 11px 12px !important;
+      border: 1px solid rgba(128, 140, 160, 0.28) !important;
+      border-radius: 10px !important;
+      background: rgba(128, 140, 160, 0.05) !important;
+      color: inherit !important;
+      cursor: pointer !important;
+      text-align: left !important;
+      transition: border-color 0.12s ease, background 0.12s ease !important;
+    }
+    .theme-card:hover {
+      border-color: rgba(52, 91, 140, 0.55) !important;
+      background: rgba(128, 140, 160, 0.1) !important;
+    }
+    .theme-card.active {
+      border-color: #345b8c !important;
+      box-shadow: 0 0 0 2px rgba(52, 91, 140, 0.18) !important;
+    }
+    html[data-theme="dark"] .theme-card.active {
+      border-color: #5b9ec9 !important;
+      box-shadow: 0 0 0 2px rgba(91, 158, 201, 0.24) !important;
+    }
+    .swatch-row {
+      display: flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+    }
+    .swatch {
+      width: 20px !important;
+      height: 20px !important;
+      border-radius: 5px !important;
+      border: 1px solid rgba(128, 140, 160, 0.35) !important;
+      flex-shrink: 0 !important;
+    }
+    .theme-card-head {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+    }
+    .theme-card-name {
+      font-size: 13.5px !important;
+      font-weight: 650 !important;
+      color: inherit !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      white-space: nowrap !important;
+    }
+    .theme-tag {
+      font-size: 10.5px !important;
+      padding: 1px 6px !important;
+      border-radius: 999px !important;
+      border: 1px solid rgba(128, 140, 160, 0.28) !important;
+      opacity: 0.8 !important;
+      flex-shrink: 0 !important;
+    }
+    .theme-card-desc {
+      font-size: 11.5px !important;
+      line-height: 1.4 !important;
+      opacity: 0.78 !important;
+      margin: 0 !important;
+    }
+    .theme-card-actions {
+      display: flex !important;
+      align-items: center !important;
+      gap: 6px !important;
+      margin-top: auto !important;
+      padding-top: 4px !important;
+    }
+    .theme-card-actions .mini-act {
+      border: 1px solid rgba(128, 140, 160, 0.28) !important;
+      border-radius: 5px !important;
+      padding: 2px 7px !important;
+      font-size: 11px !important;
+      color: inherit !important;
+      background: transparent !important;
+      cursor: pointer !important;
+    }
+    .theme-card-actions .mini-act:hover {
+      background: rgba(128, 140, 160, 0.14) !important;
+    }
+    .layout-preview {
+      display: grid !important;
+      grid-template-columns: 16px 1fr !important;
+      gap: 5px !important;
+      height: 34px !important;
+      padding: 4px !important;
+      border-radius: 6px !important;
+      border: 1px solid rgba(128, 140, 160, 0.22) !important;
+      background: rgba(128, 140, 160, 0.06) !important;
+    }
+    .lp-side {
+      border-radius: 3px !important;
+      background: rgba(128, 140, 160, 0.28) !important;
+    }
+    .lp-body {
+      display: grid !important;
+      gap: 3px !important;
+      align-content: start !important;
+    }
+    .lp-cards {
+      display: grid !important;
+      grid-template-columns: repeat(3, 1fr) !important;
+      gap: 3px !important;
+      height: 8px !important;
+    }
+    .lp-cards > span {
+      border-radius: 2px !important;
+      background: rgba(128, 140, 160, 0.28) !important;
+    }
+    .lp-banner {
+      height: 7px !important;
+      border-radius: 2px !important;
+      background: rgba(52, 91, 140, 0.45) !important;
+    }
+    .lp-rows {
+      display: grid !important;
+      gap: 2px !important;
+    }
+    .lp-rows > span {
+      height: 3px !important;
+      border-radius: 2px !important;
+      background: rgba(128, 140, 160, 0.24) !important;
+    }
+    .ap-foot-note {
+      margin-top: 14px !important;
+      padding-top: 10px !important;
+      border-top: 1px solid rgba(128, 140, 160, 0.2) !important;
+      font-size: 12px !important;
+      opacity: 0.78 !important;
+    }
   </style>
+  <style id="customColorThemeStyle"></style>
+  <style id="customLayoutThemeStyle"></style>
 </head>
 <body>
 <div class="shell">
@@ -1891,7 +2677,7 @@
     <div class="sidebar-foot">
       <div class="srv-status" id="srvText" role="status">正在连接本地服务</div>
       <button class="theme-btn" data-ai-settings type="button">AI 设置 <span id="aiKeyBadge"></span></button>
-      <button class="theme-btn" id="themeToggleBtn" type="button">切换主题</button>
+      <button class="theme-btn" id="themeToggleBtn" type="button">外观主题</button>
       <div class="util-links" role="group" aria-label="备份与本机维护">
         <button class="link-btn" id="exportBtn" type="button">导出备份</button>
         <button class="link-btn" id="importBtn" type="button">恢复备份</button>
@@ -1925,6 +2711,7 @@
         <div class="top-title">
           <h1 id="todayHeading">今天</h1>
           <p class="top-meta" id="todayDate"></p>
+          <div class="minimal-summary-strip" id="minimalSummaryStrip"></div>
         </div>
         <button class="btn" id="backToToday" type="button">回到本周</button>
       </div>
@@ -2289,7 +3076,7 @@
               <span class="snap-count-pill" id="snapCountAnswer">0 页</span>
             </div>
             <div id="snapDropAnswer" class="paste-target" data-snap-drop="answer" tabindex="0">
-              <span>支持 Ctrl+V 粘贴、拖入或多选照片，按页码顺序排列（支持跨页续写）</span>
+              <span class="snap-slot-hint">支持 Ctrl+V 粘贴、拖入或多选照片，按页码顺序排列（支持跨页续写）</span>
               <button class="btn" type="button" data-snap-pick="answer">添加作答照片</button>
               <input id="snapFilesAnswer" type="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden />
             </div>
@@ -2305,7 +3092,7 @@
               <span class="snap-count-pill" id="snapCountQuestion">0 页</span>
             </div>
             <div id="snapDropQuestion" class="paste-target" data-snap-drop="question" tabindex="0">
-              <span>草稿纸未抄题干时上传，支持粘贴或拖入</span>
+              <span class="snap-slot-hint">草稿纸未抄题干时上传，支持粘贴或拖入</span>
               <button class="btn" type="button" data-snap-pick="question">添加原题图</button>
               <input id="snapFilesQuestion" type="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden />
             </div>
@@ -2321,7 +3108,7 @@
               <span class="snap-count-pill" id="snapCountRef">0 页</span>
             </div>
             <div id="snapDropRef" class="paste-target" data-snap-drop="ref" tabindex="0">
-              <span>留空则由 AI 独立推导并核查步骤</span>
+              <span class="snap-slot-hint">留空则由 AI 独立推导并核查步骤</span>
               <button class="btn" type="button" data-snap-pick="ref">添加参考答案</button>
               <input id="snapFilesRef" type="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden />
             </div>
@@ -2514,7 +3301,7 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.2.0</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.0</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
       <label class="btn" for="updateZipFile">选择新版 .zip 一键更新</label>
@@ -2524,6 +3311,53 @@
       所有个人课程、任务、错题、图片与 AI Key 均保存在本地 data/ 目录；点击检查或选择新版 .zip 更新不会丢失任何数据。
     </div>
   </div>
+</dialog>
+
+<dialog class="modal appearance-dialog" id="appearanceDialog">
+  <div class="dialog-head">
+    <div class="ap-title-wrap">
+      <h2>外观与主题</h2>
+      <span class="ap-current-pill" id="appearanceCurrentPill"></span>
+    </div>
+    <div class="action-group">
+      <button class="btn" id="refreshThemesBtn" type="button">刷新列表</button>
+      <button class="btn" id="resetAppearanceBtn" type="button">恢复默认</button>
+      <button data-close-dialog class="btn" type="button">关闭</button>
+    </div>
+  </div>
+  <div class="ap-tabs" role="tablist" aria-label="主题分类">
+    <button type="button" class="ap-tab active" data-ap-tab="colors" role="tab" aria-selected="true">配色主题 <span class="ap-tab-count" id="apColorCount"></span></button>
+    <button type="button" class="ap-tab" data-ap-tab="layouts" role="tab" aria-selected="false">排版风格 <span class="ap-tab-count" id="apLayoutCount"></span></button>
+  </div>
+  <div id="apPaneColors" data-ap-pane="colors">
+    <div id="colorThemeGrid" class="appearance-color-grid"></div>
+    <div class="ap-custom-box">
+      <div class="ap-sec-head">
+        <span class="ap-sec-title">外部配色（data/themes/colors/）</span>
+        <div class="action-group">
+          <label class="btn" for="importColorThemeFile">导入配色 .css</label>
+          <input id="importColorThemeFile" type="file" accept=".css,text/css" hidden />
+          <button class="btn" id="copyColorPromptBtn" type="button">复制 AI 配色提示词</button>
+        </div>
+      </div>
+      <div id="customColorThemeGrid" class="appearance-grid"></div>
+    </div>
+  </div>
+  <div id="apPaneLayouts" data-ap-pane="layouts" hidden>
+    <div id="layoutStyleGrid" class="appearance-grid"></div>
+    <div class="ap-custom-box">
+      <div class="ap-sec-head">
+        <span class="ap-sec-title">外部排版（data/themes/layouts/）</span>
+        <div class="action-group">
+          <label class="btn" for="importLayoutThemeFile">导入排版 .css</label>
+          <input id="importLayoutThemeFile" type="file" accept=".css,text/css" hidden />
+          <button class="btn" id="copyLayoutPromptBtn" type="button">复制 AI 排版提示词</button>
+        </div>
+      </div>
+      <div id="customLayoutThemeGrid" class="appearance-grid"></div>
+    </div>
+  </div>
+  <p class="ap-foot-note">配色与排版可任意自由组合；可将外部纯 CSS 放入 <code>data/themes/colors/</code> 或 <code>data/themes/layouts/</code>，点开即刷新。异常时访问 <code>?theme=default</code> 可复位。</p>
 </dialog>
 
 <dialog class="sheet-dialog" id="answerSheetViewer">
@@ -3058,8 +3892,59 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     }
     merged.catalogVersion = 1;
     if (!Array.isArray(merged.dismissedDdls)) merged.dismissedDdls = [];
+    if (raw?.appearance && typeof raw.appearance === 'object') {
+      merged.appearance = {
+        colorTheme: String(raw.appearance.colorTheme || 'classic-gray'),
+        layoutStyle: String(raw.appearance.layoutStyle || 'classic'),
+      };
+    } else {
+      merged.appearance = { colorTheme: 'classic-gray', layoutStyle: 'classic' };
+    }
     for (const field of ['theme', 'activeTab', 'activeWeek', 'activeSubject', 'planB', 'tileMode']) delete merged[field];
     return merged;
+  }
+
+  const BUILTIN_COLOR_THEMES = [
+    { id: 'classic-gray', name: '经典浅灰', base: 'light', swatches: ['#f9fafc', '#eef2f6', '#345b8c', '#416b5c'], desc: '清爽冷白与深海蓝，日常默认' },
+    { id: 'celadon-mist', name: '青瓷微雾', base: 'light', swatches: ['#f3f8f6', '#e3efea', '#2e6b5e', '#8d6d43'], desc: '淡雅青瓷绿系，静心通透' },
+    { id: 'morning-violet', name: '晨雾微紫', base: 'light', swatches: ['#f7f5fb', '#ebe6f5', '#6a5fa8', '#436a53'], desc: '轻柔浅雾紫灰，温润不刺眼' },
+    { id: 'sakura-blush', name: '樱雾粉', base: 'light', swatches: ['#faf0f3', '#f2dde3', '#b25870', '#4e7a67'], desc: '淡樱花粉底配豆沙玫瑰与鼠尾草绿' },
+    { id: 'apricot-dusk', name: '落日杏桃', base: 'light', swatches: ['#f6e9da', '#ebd7c1', '#ad5836', '#3f6372'], desc: '暖奶油杏底配焦糖陶橘与灰蓝' },
+    { id: 'misty-denim', name: '雾蓝中调', base: 'light', swatches: ['#d1deec', '#bfd0e2', '#224670', '#8b5933'], desc: '中明度莫兰迪雾蓝底，柔和不刺眼' },
+    { id: 'deep-aurora', name: '深海极光', base: 'dark', swatches: ['#151a24', '#1c2331', '#5b9ec9', '#85bfb0'], desc: '深海石板蓝底色，夜间刷题舒适' },
+    { id: 'graphite-gold', name: '石墨暖金', base: 'dark', swatches: ['#191a1d', '#222428', '#cfa96e', '#96b088'], desc: '哑光炭黑配暖香槟金，沉稳护眼' },
+    { id: 'forest-dusk', name: '松林暮色', base: 'dark', swatches: ['#172320', '#1f2f2b', '#6fb49c', '#cfb278'], desc: '深松林绿暗调配柔玉青与麦穗金' },
+  ];
+  const BUILTIN_LAYOUT_STYLES = [
+    { id: 'classic', name: '经典工作台', desc: '均衡三联卡片与常规任务密度' },
+    { id: 'minimal', name: '极简专注', desc: '单焦点横幅 + 大留白 + 隐藏辅助提示' },
+    { id: 'compact', name: '紧凑高效', desc: '收窄侧栏与行距，一屏多看约 35% 内容' },
+  ];
+  let customThemes = { colors: [], layouts: [] };
+  let appearanceTab = 'colors';
+  let colorThemeFetchSeq = 0;
+  let layoutThemeFetchSeq = 0;
+
+  function resolveValidColorId(id) {
+    const val = String(id || '').trim();
+    if (BUILTIN_COLOR_THEMES.some(item => item.id === val)) return val;
+    if (val.startsWith('custom:colors:') && val.length > 'custom:colors:'.length) return val;
+    return 'classic-gray';
+  }
+
+  function resolveValidLayoutId(id) {
+    const val = String(id || '').trim();
+    if (BUILTIN_LAYOUT_STYLES.some(item => item.id === val)) return val;
+    if (val.startsWith('custom:layouts:') && val.length > 'custom:layouts:'.length) return val;
+    return 'classic';
+  }
+
+  function resolveColorBase(colorId) {
+    const builtin = BUILTIN_COLOR_THEMES.find(item => item.id === colorId);
+    if (builtin) return builtin.base;
+    const custom = customThemes.colors.find(item => item.id === colorId);
+    if (custom) return custom.base === 'dark' ? 'dark' : 'light';
+    return preferences?.colorBase === 'dark' ? 'dark' : 'light';
   }
 
   const cached = readCache(STORAGE_KEY);
@@ -3075,10 +3960,17 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   let online = false;
   let healthInfo = {};
   let restoring = false;
+  const cachedUi = readCache(UI_KEY, {}) || {};
   const preferences = {
-    term: LEGACY_TERM, theme: cached?.theme || 'light',
-    split: 48, focus: true, ...readCache(UI_KEY, {}),
+    term: LEGACY_TERM,
+    split: 48,
+    focus: true,
+    ...cachedUi,
   };
+  preferences.colorTheme = resolveValidColorId(preferences.colorTheme);
+  preferences.layoutStyle = resolveValidLayoutId(preferences.layoutStyle);
+  preferences.colorBase = resolveColorBase(preferences.colorTheme);
+  preferences.theme = preferences.colorBase;
   if (!data.terms.some(term => term.id === preferences.term)) preferences.term = data.terms[0].id;
   let tab = 'weekly';
   let weekChoice = '';
@@ -3170,9 +4062,253 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     return result;
   }
 
+  function syncAppearanceAttributes() {
+    const ct = resolveValidColorId(preferences.colorTheme);
+    const lt = resolveValidLayoutId(preferences.layoutStyle);
+    const base = resolveColorBase(ct);
+    preferences.colorTheme = ct;
+    preferences.layoutStyle = lt;
+    preferences.colorBase = base;
+    preferences.theme = base;
+    const root = document.documentElement;
+    root.dataset.colorTheme = ct;
+    root.dataset.layout = lt;
+    root.dataset.theme = base;
+  }
+
   function syncPreference() {
+    syncAppearanceAttributes();
     storeCache(UI_KEY, preferences);
-    document.documentElement.dataset.theme = preferences.theme;
+  }
+
+  async function applyAppearance({ persist = false, syncServer = false } = {}) {
+    syncAppearanceAttributes();
+    const ct = preferences.colorTheme;
+    const lt = preferences.layoutStyle;
+    if (persist) {
+      storeCache(UI_KEY, preferences);
+      data.appearance = { colorTheme: ct, layoutStyle: lt };
+      if (syncServer) schedulePlannerSave();
+    }
+    const colorStyleEl = $('customColorThemeStyle');
+    if (ct.startsWith('custom:colors:')) {
+      if (online && colorStyleEl) {
+        const seq = ++colorThemeFetchSeq;
+        const fname = ct.slice('custom:colors:'.length);
+        try {
+          const resp = await fetch('/api/themes/colors/' + encodeURIComponent(fname), {
+            headers: extraHeaders(), cache: 'no-store',
+          });
+          if (seq === colorThemeFetchSeq && preferences.colorTheme === ct) {
+            if (resp.status === 404) {
+              colorStyleEl.textContent = '';
+              preferences.colorTheme = 'classic-gray';
+              preferences.colorBase = 'light';
+              syncPreference();
+              data.appearance = { colorTheme: 'classic-gray', layoutStyle: preferences.layoutStyle };
+              schedulePlannerSave();
+              showToast('当前使用的自定义配色已移除，已恢复默认配色。');
+              await loadCustomThemes({ applyAfter: false });
+            } else if (resp.ok) {
+              colorStyleEl.textContent = await resp.text();
+            }
+          }
+        } catch {}
+      }
+    } else if (colorStyleEl) {
+      ++colorThemeFetchSeq;
+      colorStyleEl.textContent = '';
+    }
+
+    const layoutStyleEl = $('customLayoutThemeStyle');
+    if (lt.startsWith('custom:layouts:')) {
+      if (online && layoutStyleEl) {
+        const seq = ++layoutThemeFetchSeq;
+        const fname = lt.slice('custom:layouts:'.length);
+        try {
+          const resp = await fetch('/api/themes/layouts/' + encodeURIComponent(fname), {
+            headers: extraHeaders(), cache: 'no-store',
+          });
+          if (seq === layoutThemeFetchSeq && preferences.layoutStyle === lt) {
+            if (resp.status === 404) {
+              layoutStyleEl.textContent = '';
+              preferences.layoutStyle = 'classic';
+              syncPreference();
+              data.appearance = { colorTheme: preferences.colorTheme, layoutStyle: 'classic' };
+              schedulePlannerSave();
+              showToast('当前使用的自定义排版已移除，已恢复默认排版。');
+              await loadCustomThemes({ applyAfter: false });
+            } else if (resp.ok) {
+              layoutStyleEl.textContent = await resp.text();
+            }
+          }
+        } catch {}
+      }
+    } else if (layoutStyleEl) {
+      ++layoutThemeFetchSeq;
+      layoutStyleEl.textContent = '';
+    }
+
+    if ($('appearanceDialog')?.open) renderAppearanceDialog();
+  }
+
+  async function loadCustomThemes({ applyAfter = false } = {}) {
+    if (!online) {
+      customThemes = { colors: [], layouts: [] };
+      if ($('appearanceDialog')?.open) renderAppearanceDialog();
+      return;
+    }
+    try {
+      const res = await api('/api/themes');
+      customThemes = {
+        colors: Array.isArray(res.colors) ? res.colors : [],
+        layouts: Array.isArray(res.layouts) ? res.layouts : [],
+      };
+      let fellBack = false;
+      if (preferences.colorTheme.startsWith('custom:colors:') &&
+          !customThemes.colors.some(t => t.id === preferences.colorTheme)) {
+        preferences.colorTheme = 'classic-gray';
+        preferences.colorBase = 'light';
+        fellBack = true;
+      }
+      if (preferences.layoutStyle.startsWith('custom:layouts:') &&
+          !customThemes.layouts.some(t => t.id === preferences.layoutStyle)) {
+        preferences.layoutStyle = 'classic';
+        fellBack = true;
+      }
+      if (fellBack) {
+        syncPreference();
+        data.appearance = { colorTheme: preferences.colorTheme, layoutStyle: preferences.layoutStyle };
+        schedulePlannerSave();
+      }
+      if (applyAfter || fellBack) await applyAppearance({ persist: fellBack, syncServer: false });
+      else if ($('appearanceDialog')?.open) renderAppearanceDialog();
+    } catch {}
+  }
+
+  function renderAppearanceDialog() {
+    const colorGrid = $('colorThemeGrid');
+    const customColorGrid = $('customColorThemeGrid');
+    const layoutGrid = $('layoutStyleGrid');
+    const customLayoutGrid = $('customLayoutThemeGrid');
+    if (!colorGrid || !layoutGrid) return;
+
+    const curColor = [...BUILTIN_COLOR_THEMES, ...customThemes.colors].find(i => i.id === preferences.colorTheme);
+    const curLayout = [...BUILTIN_LAYOUT_STYLES, ...customThemes.layouts].find(i => i.id === preferences.layoutStyle);
+    if ($('appearanceCurrentPill')) {
+      $('appearanceCurrentPill').textContent = (curColor?.name || '经典浅灰') + ' × ' + (curLayout?.name || '经典工作台');
+    }
+    if ($('apColorCount')) $('apColorCount').textContent = String(BUILTIN_COLOR_THEMES.length + customThemes.colors.length);
+    if ($('apLayoutCount')) $('apLayoutCount').textContent = String(BUILTIN_LAYOUT_STYLES.length + customThemes.layouts.length);
+
+    for (const btn of $('appearanceDialog').querySelectorAll('[data-ap-tab]')) {
+      const active = btn.dataset.apTab === appearanceTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    if ($('apPaneColors')) $('apPaneColors').hidden = appearanceTab !== 'colors';
+    if ($('apPaneLayouts')) $('apPaneLayouts').hidden = appearanceTab !== 'layouts';
+
+    const swatchesOf = item => (item.swatches && item.swatches.length
+      ? item.swatches
+      : (item.base === 'dark' ? ['#151a24', '#1c2331', '#5b9ec9', '#85bfb0'] : ['#f9fafc', '#eef2f6', '#345b8c', '#416b5c'])
+    ).slice(0, 4);
+
+    const renderBuiltinColorCard = item => {
+      const active = preferences.colorTheme === item.id;
+      const swatches = swatchesOf(item);
+      return '<div class="theme-card compact-color' + (active ? ' active' : '') + '" role="button" tabindex="0" data-pick-color="' + esc(item.id) + '" title="' + esc(item.desc || item.name) + '">' +
+        '<div class="swatch-strip">' + swatches.map(c => '<span class="swatch-seg" style="background:' + esc(c) + '"></span>').join('') + '</div>' +
+        '<div class="theme-card-head"><span class="theme-card-name">' + esc(item.name) + '</span><span class="theme-tag">' + (item.base === 'dark' ? '深' : '浅') + '</span></div>' +
+        '</div>';
+    };
+
+    const renderCustomColorCard = item => {
+      const active = preferences.colorTheme === item.id;
+      const swatches = swatchesOf(item);
+      const desc = item.desc || (item.author ? '作者：' + item.author : item.filename);
+      return '<div class="theme-card' + (active ? ' active' : '') + '" role="button" tabindex="0" data-pick-color="' + esc(item.id) + '">' +
+        '<div class="swatch-row">' + swatches.map(c => '<span class="swatch" style="background:' + esc(c) + '"></span>').join('') + '</div>' +
+        '<div class="theme-card-head"><span class="theme-card-name">' + esc(item.name) + '</span><span class="theme-tag">' + (item.base === 'dark' ? '深色' : '浅色') + '</span></div>' +
+        (desc ? '<p class="theme-card-desc">' + esc(desc) + '</p>' : '') +
+        '<div class="theme-card-actions">' +
+          '<button class="mini-act" type="button" data-export-theme="colors:' + esc(item.filename) + '">导出</button>' +
+          '<button class="mini-act" type="button" data-delete-theme="colors:' + esc(item.filename) + '">删除</button>' +
+        '</div>' +
+        '</div>';
+    };
+
+    const renderLayoutCard = (item, isCustom) => {
+      const active = preferences.layoutStyle === item.id;
+      const preview = item.id === 'minimal'
+        ? '<div class="layout-preview"><div class="lp-side"></div><div class="lp-body"><div class="lp-banner"></div><div class="lp-rows"><span></span><span></span><span></span></div></div></div>'
+        : item.id === 'compact'
+          ? '<div class="layout-preview" style="grid-template-columns:12px 1fr"><div class="lp-side"></div><div class="lp-body"><div class="lp-cards"><span></span><span></span><span></span></div><div class="lp-rows"><span></span><span></span><span></span><span></span><span></span></div></div></div>'
+          : '<div class="layout-preview"><div class="lp-side"></div><div class="lp-body"><div class="lp-cards"><span></span><span></span><span></span></div><div class="lp-rows"><span></span><span></span><span></span></div></div></div>';
+      const badge = isCustom ? '自定义' : (item.id === 'classic' ? '默认' : '内置');
+      const desc = item.desc || (isCustom ? (item.author ? '作者：' + item.author : item.filename) : '');
+      return '<div class="theme-card' + (active ? ' active' : '') + '" role="button" tabindex="0" data-pick-layout="' + esc(item.id) + '">' +
+        (isCustom ? '' : preview) +
+        '<div class="theme-card-head"><span class="theme-card-name">' + esc(item.name) + '</span><span class="theme-tag">' + esc(badge) + '</span></div>' +
+        (desc ? '<p class="theme-card-desc">' + esc(desc) + '</p>' : '') +
+        (isCustom ? '<div class="theme-card-actions">' +
+          '<button class="mini-act" type="button" data-export-theme="layouts:' + esc(item.filename) + '">导出</button>' +
+          '<button class="mini-act" type="button" data-delete-theme="layouts:' + esc(item.filename) + '">删除</button>' +
+          '</div>' : '') +
+        '</div>';
+    };
+
+    colorGrid.innerHTML = BUILTIN_COLOR_THEMES.map(renderBuiltinColorCard).join('');
+    if (customColorGrid) {
+      customColorGrid.innerHTML = customThemes.colors.length
+        ? customThemes.colors.map(renderCustomColorCard).join('')
+        : '<p class="ap-empty-note" style="grid-column:1/-1">暂无外部配色文件。点击右上角「导入配色 .css」或将 .css 放入 data/themes/colors/ 即可显示。</p>';
+    }
+    layoutGrid.innerHTML = BUILTIN_LAYOUT_STYLES.map(item => renderLayoutCard(item, false)).join('');
+    if (customLayoutGrid) {
+      customLayoutGrid.innerHTML = customThemes.layouts.length
+        ? customThemes.layouts.map(item => renderLayoutCard(item, true)).join('')
+        : '<p class="ap-empty-note" style="grid-column:1/-1">暂无外部排版文件。点击右上角「导入排版 .css」或将 .css 放入 data/themes/layouts/ 即可显示。</p>';
+    }
+  }
+
+  function themeAiPromptText(kind) {
+    if (kind === 'colors') {
+      return [
+        '请帮我为「ZJU 学习规划看板」编写一套纯 CSS 配色主题，放在 `data/themes/colors/` 目录下生效。',
+        '【要求】',
+        '1. 只输出一个合法的 CSS 代码块，禁止包含任何 `<script>`、`</style>`、`javascript:`、`expression()` 或远程 `@import`。',
+        '2. 请把所有颜色变量写在 `:root { ... }` 里；如果是深色主题，加上 `color-scheme: dark;`，浅色主题加上 `color-scheme: light;`。',
+        '3. 文件最顶部务必按如下格式写元信息注释：',
+        '```css',
+        '/* @name 主题名称（不超过12字） */',
+        '/* @base light */  /* 深色底请写 dark */',
+        '/* @desc 一句话描述氛围与适用场景 */',
+        '/* @author 你的名字 */',
+        '/* @swatches #bghex #sidebarhex #accenthex #secondhex */',
+        '```',
+        '4. 推荐保持低饱和、耐看、对比柔和且文本清晰可读（确保 `--accent-fg` 在 `--accent` 背景上对比度充足）。必须覆盖以下变量：',
+        '`--bg`, `--surface`, `--surface-2`, `--surface-hover`, `--sidebar`, `--text`, `--text-2`, `--text-3`, `--placeholder`, `--control-border`, `--control-border-hover`, `--border`, `--border-soft`, `--accent`, `--accent-fg`, `--accent-soft`, `--calc`, `--calc-soft`, `--python`, `--python-soft`, `--warn`, `--warn-soft`, `--ok`, `--ok-soft`, `--danger`, `--danger-soft`',
+        '（可选变量：`--radius`, `--radius-sm`, `--font`, `--mono`）',
+        '5. 我想要的配色风格是：【在这里描述你喜欢的氛围、参考配色或主题意象，例如：雨后江南淡青 / 复古莫兰迪茶棕 / 暗夜终端绿】。',
+      ].join('\n');
+    }
+    return [
+      '请帮我为「ZJU 学习规划看板」编写一套纯 CSS 排版风格，放在 `data/themes/layouts/` 目录下生效。',
+      '【要求】',
+      '1. 只输出一个合法的 CSS 代码块，禁止包含任何 JS、`<script>`、`</style>`、`javascript:`、`expression()` 或远程 `@import`。',
+      '2. 文件最顶部务必写元信息注释：',
+      '```css',
+      '/* @name 排版风格名称 */',
+      '/* @desc 一句话介绍布局特点 */',
+      '/* @author 你的名字 */',
+      '```',
+      '3. 请尽量不要硬编码具体颜色，优先使用 `var(--surface)`、`var(--border)`、`var(--text)` 等语义变量，这样就能和任意配色自由搭配。',
+      '4. 不要修改 `#appearanceDialog` 的可见性、颜色或层级；也不要用 `display: none` 隐藏 `[role="status"]` 或主要功能按钮。',
+      '5. 可定制的主要区域类名包括：',
+      '`.sidebar`, `.main`, `.top-row`, `.top-title h1`, `.top-meta`, `.today-grid`, `.today-card`, `.week-surface`, `.canvas-head`, `.quick-task`, `.task-row`, `.row-title`, `.row-sub`, `.tile`, `.clean-table`, `#tab-snap`, `#tab-exam`, `#tab-curves`, `#tab-gpa`。',
+      '6. 我想要的排版风格是：【在这里描述你想要的密度、圆角、字体、留白或卡片效果，例如：书卷衬线手账风 / 超窄边栏冲刺列表】。',
+    ].join('\n');
   }
 
   function cachePending() {
@@ -3679,9 +4815,9 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   }
 
   function todayCard(title, text, meta, actionsHtml = '') {
-    return '<article class="tile today-card"><h2>' + esc(title) + '</h2><p>' + esc(text) + '</p>' +
-      (meta ? '<span class="field-note">' + esc(meta) + '</span>' : '') +
-      (actionsHtml ? '<div class="action-group">' + actionsHtml + '</div>' : '') + '</article>';
+    return '<article class="tile today-card"><div class="today-card-main"><h2>' + esc(title) + '</h2><p class="today-card-title">' + esc(text) + '</p>' +
+      (meta ? '<span class="field-note">' + esc(meta) + '</span>' : '') + '</div>' +
+      (actionsHtml ? '<div class="action-group today-card-actions">' + actionsHtml + '</div>' : '') + '</article>';
   }
 
   let weekFilter = '';
@@ -3804,6 +4940,23 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const remaining = weekly.filter(task => !task.done);
     const deferredRemaining = week.id === current ? remaining.filter(t => taskDate(t) > day) : [];
     const activeRemaining = week.id === current ? remaining.filter(t => taskDate(t) <= day) : remaining;
+    const stripEl = $('minimalSummaryStrip');
+    if (stripEl) {
+      const stripParts = [];
+      if (deadline) {
+        const ddlText = '最近截止：' + (repeated ? '同最优先任务' : deadline.label) + '（' + countdownLabel(deadline.date, day) + '）';
+        stripParts.push('<button type="button" class="minimal-summary-link" data-manage-milestones>' + esc(ddlText) + '</button>');
+      } else {
+        stripParts.push('<button type="button" class="minimal-summary-link" data-manage-milestones>管理硬截止</button>');
+      }
+      if (due.length) {
+        stripParts.push('<button type="button" class="minimal-summary-link" data-review-today data-review-open="' + esc(review.id) + '">到期错题 ' + due.length + ' 道 · 去重做</button>');
+      } else if (currentDraft) {
+        stripParts.push('<button type="button" class="minimal-summary-link" data-paper-open="' + esc(currentDraft.id) + '">未完试卷 · ' + esc(currentDraft.title) + '</button>');
+      }
+      stripParts.push('<span>' + esc(week.id) + ' 已完成 ' + weeklyAll.filter(t => t.done).length + '/' + weeklyAll.length + '</span>');
+      stripEl.innerHTML = stripParts.join('<span class="minimal-summary-sep" aria-hidden="true">·</span>');
+    }
     $('weekProgressText').textContent = activeRemaining.length ? String(activeRemaining.length) : '';
     $('weeklyTasks').innerHTML = (activeRemaining.map(task => taskRow(task)).join('') || '<p class="quiet-empty">' +
       (deferredRemaining.length ? '今天待办已清，其余任务安排在本周后续日期。' : '这周没有待办。') + '</p>') +
@@ -4367,16 +5520,35 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       const [planner] = await Promise.all([api('/api/state'), refreshLibrary()]);
       const latest = planner.state;
       if (dirty && revision !== Number(latest?.revision || 0)) {
-        conflict = true;
-        showWarning('另一个页面已写入更新。本页未保存的更改仍可导出。');
+        if (latest && Number(latest.updatedAt || 0) === Number(data.updatedAt || 0)) {
+          toSavedState(latest);
+        } else {
+          conflict = true;
+          showWarning('另一个页面已写入更新。本页未保存的更改仍可导出。');
+        }
       } else if (dirty) await flushPlanner();
       else if (latest) toSavedState(latest);
       else if (cached?.updatedAt) {
         revision = 0;
         schedulePlannerSave();
       }
+      if (window.__zjuThemeReset) {
+        window.__zjuThemeReset = false;
+        preferences.colorTheme = 'classic-gray';
+        preferences.layoutStyle = 'classic';
+        preferences.colorBase = 'light';
+        syncPreference();
+        data.appearance = { colorTheme: 'classic-gray', layoutStyle: 'classic' };
+        if (!conflict) schedulePlannerSave();
+      } else if (latest?.appearance && typeof latest.appearance === 'object') {
+        preferences.colorTheme = resolveValidColorId(latest.appearance.colorTheme);
+        preferences.layoutStyle = resolveValidLayoutId(latest.appearance.layoutStyle);
+        preferences.colorBase = resolveColorBase(preferences.colorTheme);
+        syncPreference();
+      }
       $('srvText').textContent = '本机服务已连接';
       if ($('updateAppBtn') && healthInfo.version) $('updateAppBtn').textContent = '更新 v' + healthInfo.version;
+      loadCustomThemes({ applyAfter: true }).catch(() => {});
       loadSnapHistory().catch(() => {});
     } catch (error) {
       if (online && !conflict && !dirty) showWarning(error.message);
@@ -4397,7 +5569,133 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   $('addCourseBtn').addEventListener('click', () => editCourse());
   $('addScore').addEventListener('click', () => editScore());
   $('backToToday').addEventListener('click', () => { weekChoice = ''; weekView = 'tasks'; renderWeekly(); });
-  $('themeToggleBtn').addEventListener('click', () => { preferences.theme = preferences.theme === 'dark' ? 'light' : 'dark'; syncPreference(); });
+  $('themeToggleBtn').addEventListener('click', () => {
+    renderAppearanceDialog();
+    $('appearanceDialog').showModal();
+    loadCustomThemes({ applyAfter: false }).catch(() => {});
+  });
+  $('refreshThemesBtn').addEventListener('click', async () => {
+    await loadCustomThemes({ applyAfter: true });
+    renderAppearanceDialog();
+    showToast('已刷新本地主题列表。');
+  });
+  $('resetAppearanceBtn').addEventListener('click', async () => {
+    preferences.colorTheme = 'classic-gray';
+    preferences.layoutStyle = 'classic';
+    preferences.colorBase = 'light';
+    await applyAppearance({ persist: true, syncServer: true });
+    showToast('已恢复默认外观与排版。');
+  });
+  $('copyColorPromptBtn').addEventListener('click', async () => {
+    const promptText = themeAiPromptText('colors');
+    try { await navigator.clipboard.writeText(promptText); showToast('已复制 AI 配色提示词，可直接粘贴给 DeepSeek 等对话模型。'); }
+    catch { window.prompt('复制 AI 配色提示词', promptText); }
+  });
+  $('copyLayoutPromptBtn').addEventListener('click', async () => {
+    const promptText = themeAiPromptText('layouts');
+    try { await navigator.clipboard.writeText(promptText); showToast('已复制 AI 排版提示词，可直接粘贴给 DeepSeek 等对话模型。'); }
+    catch { window.prompt('复制 AI 排版提示词', promptText); }
+  });
+  async function importThemeCssFile(kind, inputEl) {
+    const file = inputEl.files?.[0];
+    inputEl.value = '';
+    if (!file) return;
+    if (!online) { showToast('导入外部主题需要连接本机服务。'); return; }
+    try {
+      const css = await file.text();
+      const res = await api('/api/themes/import', { body: { kind, filename: file.name, css } });
+      await loadCustomThemes({ applyAfter: false });
+      const theme = res.theme;
+      if (kind === 'colors') {
+        preferences.colorTheme = theme.id;
+        preferences.colorBase = theme.base === 'dark' ? 'dark' : 'light';
+      } else {
+        preferences.layoutStyle = theme.id;
+      }
+      await applyAppearance({ persist: true, syncServer: true });
+      showToast('已导入并应用「' + theme.name + '」。');
+    } catch (error) {
+      showToast('导入失败：' + error.message);
+    }
+  }
+  $('importColorThemeFile').addEventListener('change', event => importThemeCssFile('colors', event.target));
+  $('importLayoutThemeFile').addEventListener('change', event => importThemeCssFile('layouts', event.target));
+  $('appearanceDialog').addEventListener('click', async event => {
+    const tabBtn = event.target.closest('[data-ap-tab]');
+    if (tabBtn) {
+      appearanceTab = tabBtn.dataset.apTab === 'layouts' ? 'layouts' : 'colors';
+      renderAppearanceDialog();
+      return;
+    }
+    const expBtn = event.target.closest('[data-export-theme]');
+    if (expBtn) {
+      event.stopPropagation();
+      const [kind, ...rest] = expBtn.dataset.exportTheme.split(':');
+      const fname = rest.join(':');
+      try {
+        const resp = await fetch('/api/themes/' + encodeURIComponent(kind) + '/' + encodeURIComponent(fname) + '?download=1', {
+          headers: extraHeaders(), cache: 'no-store',
+        });
+        if (!resp.ok) throw new Error('导出失败（HTTP ' + resp.status + '）');
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        showToast(error.message);
+      }
+      return;
+    }
+    const delBtn = event.target.closest('[data-delete-theme]');
+    if (delBtn) {
+      event.stopPropagation();
+      const [kind, ...rest] = delBtn.dataset.deleteTheme.split(':');
+      const fname = rest.join(':');
+      if (!window.confirm('确认删除外部主题文件「' + fname + '」？')) return;
+      try {
+        await api('/api/themes/' + encodeURIComponent(kind) + '/' + encodeURIComponent(fname), { method: 'DELETE' });
+        if (kind === 'colors' && preferences.colorTheme === 'custom:colors:' + fname) {
+          preferences.colorTheme = 'classic-gray';
+          preferences.colorBase = 'light';
+        }
+        if (kind === 'layouts' && preferences.layoutStyle === 'custom:layouts:' + fname) {
+          preferences.layoutStyle = 'classic';
+        }
+        await loadCustomThemes({ applyAfter: false });
+        await applyAppearance({ persist: true, syncServer: true });
+        showToast('已删除主题「' + fname + '」。');
+      } catch (error) {
+        showToast('删除失败：' + error.message);
+      }
+      return;
+    }
+    const colorCard = event.target.closest('[data-pick-color]');
+    if (colorCard) {
+      preferences.colorTheme = resolveValidColorId(colorCard.dataset.pickColor);
+      preferences.colorBase = resolveColorBase(preferences.colorTheme);
+      await applyAppearance({ persist: true, syncServer: true });
+      return;
+    }
+    const layoutCard = event.target.closest('[data-pick-layout]');
+    if (layoutCard) {
+      preferences.layoutStyle = resolveValidLayoutId(layoutCard.dataset.pickLayout);
+      await applyAppearance({ persist: true, syncServer: true });
+    }
+  });
+  $('appearanceDialog').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.target.closest('button, label, input')) return;
+    const card = event.target.closest('.theme-card');
+    if (card) {
+      event.preventDefault();
+      card.click();
+    }
+  });
   $('openAddTaskBtn').addEventListener('click', () => openTask());
   $('quickSubject').addEventListener('change', event => {
     if (event.target.value === '__ADD_COURSE__') {
@@ -4483,7 +5781,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   });
   $('updateAppBtn')?.addEventListener('click', () => {
     if (!online) { showToast('需要连接本地服务。'); return; }
-    $('updateCurrentInfo').textContent = '当前版本：v' + (healthInfo.version || '1.2.1') +
+    $('updateCurrentInfo').textContent = '当前版本：v' + (healthInfo.version || '1.3.0') +
       (healthInfo.repo ? ' · GitHub：' + healthInfo.repo : '');
     $('updateDialog').showModal();
   });

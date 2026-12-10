@@ -20,6 +20,7 @@ SYNC_FILES = [
     "README.md",
     "LICENSE",
     "requirements-optional.txt",
+    "docs/THEME_GUIDE.md",
 ]
 
 
@@ -43,6 +44,7 @@ def sync_app(target_dir: pathlib.Path) -> list[str]:
         if not src.is_file():
             raise FileNotFoundError(f"缺少源文件：{src}")
         dst = resolved_target / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         updated.append(rel)
 
