@@ -41,27 +41,40 @@ def audit_zip(zip_path: pathlib.Path) -> int:
         return len(infos)
 
 
+def _write_zip_file(zf: zipfile.ZipFile, src: pathlib.Path, arcname: str, executable: bool = False) -> None:
+    zi = zipfile.ZipInfo.from_file(src, arcname=arcname)
+    mode = 0o100755 if executable else 0o100644
+    zi.external_attr = (zi.external_attr & 0xFFFF) | (mode << 16)
+    zf.writestr(zi, src.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+
+
 def build_release(output: pathlib.Path, folder_name: str) -> pathlib.Path:
     output.parent.mkdir(parents=True, exist_ok=True)
-    if output.exists():
-        output.unlink()
+    tmp_output = output.with_suffix(output.suffix + ".tmp")
+    if tmp_output.exists():
+        tmp_output.unlink()
 
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for rel in INCLUDE_FILES:
-            src = ROOT / rel
-            if not src.is_file():
-                raise FileNotFoundError(f"Missing release file: {src}")
-            zf.write(src, (pathlib.Path(folder_name) / rel).as_posix())
+    try:
+        with zipfile.ZipFile(tmp_output, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for rel in INCLUDE_FILES:
+                src = ROOT / rel
+                if not src.is_file():
+                    raise FileNotFoundError(f"Missing release file: {src}")
+                _write_zip_file(zf, src, (pathlib.Path(folder_name) / rel).as_posix(), executable=(rel == "start.sh"))
 
-        assets_dir = ROOT / "assets"
-        if not assets_dir.is_dir():
-            raise FileNotFoundError(f"Missing assets directory: {assets_dir}")
-        for asset in sorted(assets_dir.rglob("*")):
-            if asset.is_file():
-                arc = pathlib.Path(folder_name) / "assets" / asset.relative_to(assets_dir)
-                zf.write(asset, arc.as_posix())
+            assets_dir = ROOT / "assets"
+            if not assets_dir.is_dir():
+                raise FileNotFoundError(f"Missing assets directory: {assets_dir}")
+            for asset in sorted(assets_dir.rglob("*")):
+                if asset.is_file():
+                    arc = pathlib.Path(folder_name) / "assets" / asset.relative_to(assets_dir)
+                    _write_zip_file(zf, asset, arc.as_posix())
 
-    count = audit_zip(output)
+        count = audit_zip(tmp_output)
+        tmp_output.replace(output)
+    except Exception:
+        tmp_output.unlink(missing_ok=True)
+        raise
     print(f"Built {output} ({output.stat().st_size:,} bytes, {count} files) [audit OK]")
     return output
 

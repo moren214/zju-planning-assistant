@@ -34,8 +34,8 @@ def sync_app(target_dir: pathlib.Path) -> list[str]:
         raise FileNotFoundError(f"目标目录不存在：{resolved_target}")
     if resolved_target == resolved_root:
         raise ValueError("目标目录不能是当前开源仓库自身。")
-    if "data" in resolved_target.parts and resolved_target.name == "data":
-        raise ValueError("拒绝直接同步到 data 目录。")
+    if any(part.lower() == "data" for part in resolved_target.parts):
+        raise ValueError("拒绝同步到 data 目录或其子目录。")
 
     updated: list[str] = []
     for rel in SYNC_FILES:

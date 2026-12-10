@@ -87,21 +87,67 @@ DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
 SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 GITHUB_REPO = "moren214/zju-planning-assistant"
 MAX_SNAP_HISTORY = 20
 MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
 
 
+_STD_LOG_FILE: Any = None
+_STD_LOG_STREAMS: list[str] = []
+
+
 def ensure_std_streams() -> None:
     """Redirect None stdio streams when running under pythonw.exe on Windows."""
+    global _STD_LOG_FILE
     if sys.stdout is None or sys.stderr is None:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        log_file = (DATA_DIR / "server.log").open("a", encoding="utf-8", errors="replace", buffering=1)
+        if _STD_LOG_FILE is None or getattr(_STD_LOG_FILE, "closed", False):
+            _STD_LOG_FILE = (DATA_DIR / "server.log").open("a", encoding="utf-8", errors="replace", buffering=1)
         if sys.stdout is None:
-            sys.stdout = log_file
+            sys.stdout = _STD_LOG_FILE
+            if "stdout" not in _STD_LOG_STREAMS:
+                _STD_LOG_STREAMS.append("stdout")
         if sys.stderr is None:
-            sys.stderr = log_file
+            sys.stderr = _STD_LOG_FILE
+            if "stderr" not in _STD_LOG_STREAMS:
+                _STD_LOG_STREAMS.append("stderr")
+
+
+def release_std_log() -> None:
+    """Temporarily close server.log handle so DATA_DIR can be renamed during Windows backup restore."""
+    global _STD_LOG_FILE
+    if not _STD_LOG_STREAMS and _STD_LOG_FILE is None:
+        return
+    for name in _STD_LOG_STREAMS:
+        try:
+            setattr(sys, name, io.StringIO())
+        except Exception:
+            pass
+    if _STD_LOG_FILE is not None:
+        try:
+            _STD_LOG_FILE.flush()
+        except Exception:
+            pass
+        try:
+            _STD_LOG_FILE.close()
+        except Exception:
+            pass
+        _STD_LOG_FILE = None
+
+
+def reopen_std_log() -> None:
+    """Reopen server.log for any streams originally redirected by ensure_std_streams."""
+    global _STD_LOG_FILE
+    if not _STD_LOG_STREAMS:
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _STD_LOG_FILE = (DATA_DIR / "server.log").open("a", encoding="utf-8", errors="replace", buffering=1)
+        for name in _STD_LOG_STREAMS:
+            setattr(sys, name, _STD_LOG_FILE)
+    except Exception:
+        pass
 
 MAX_BODY_BYTES = 35 * 1024 * 1024  # 35 MB for PDF / multi-photo uploads
 MAX_BACKUP_BYTES = 128 * 1024 * 1024
@@ -293,7 +339,18 @@ def check_github_update(timeout: float = 8.0) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             rel = json.loads(resp.read(512 * 1024).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+        code = exc.code
+        headers = exc.headers
+        try:
+            exc.read(4096)
+        except Exception:
+            pass
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
+        if code == 404:
             return {
                 "ok": True,
                 "currentVersion": APP_VERSION,
@@ -303,9 +360,50 @@ def check_github_update(timeout: float = 8.0) -> dict[str, Any]:
                 "releaseUrl": repo_releases_url,
                 "message": "GitHub 仓库暂未发布正式 Release。",
             }
-        raise RuntimeError(f"检查更新失败 HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"无法连接 GitHub（{exc.reason}），可稍后重试或手动下载更新包。") from exc
+        if code in (403, 429):
+            mins = 0
+            try:
+                reset_raw = str(headers.get("X-RateLimit-Reset") or "").strip() if headers else ""
+                if reset_raw.isdigit():
+                    diff = int(reset_raw) - time.time()
+                    if diff > 0:
+                        mins = max(1, min(60, math.ceil(diff / 60)))
+            except Exception:
+                mins = 0
+            wait_hint = f"（约 {mins} 分钟后可重试）" if mins > 0 else "（可稍后重试）"
+            return {
+                "ok": True,
+                "currentVersion": APP_VERSION,
+                "latestVersion": "",
+                "hasUpdate": False,
+                "noRelease": False,
+                "rateLimited": True,
+                "retryAfterMinutes": mins,
+                "releaseUrl": repo_releases_url,
+                "message": f"当前网络出口访问 GitHub 匿名接口已达限流上限{wait_hint}，可直接打开 GitHub Releases 页面查看最新版本并下载安装包。",
+            }
+        return {
+            "ok": True,
+            "currentVersion": APP_VERSION,
+            "latestVersion": "",
+            "hasUpdate": False,
+            "noRelease": False,
+            "checkFailed": True,
+            "releaseUrl": repo_releases_url,
+            "message": f"GitHub 暂时返回 HTTP {code}，可稍后重试或直接前往 Releases 页面查看。",
+        }
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        reason = getattr(exc, "reason", None) or str(exc) or "网络或响应格式异常"
+        return {
+            "ok": True,
+            "currentVersion": APP_VERSION,
+            "latestVersion": "",
+            "hasUpdate": False,
+            "noRelease": False,
+            "networkError": True,
+            "releaseUrl": repo_releases_url,
+            "message": f"暂时无法直连 GitHub（{reason}），可稍后重试或手动打开 Releases 页面查看。",
+        }
 
     tag = str(rel.get("tag_name") or "").strip()
     latest_ver = tag.lstrip("vV")
@@ -401,10 +499,21 @@ def apply_update_zip(archive: zipfile.ZipFile) -> int:
         if not target.is_relative_to(base_resolved):
             raise ValueError(f"目标路径越界：{rel}")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, prefix=".upd-") as tmp:
-            tmp.write(raw)
-            tmp_path = Path(tmp.name)
-        tmp_path.replace(target)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, prefix=".upd-") as tmp:
+                tmp.write(raw)
+                tmp_path = Path(tmp.name)
+            tmp_path.replace(target)
+        except Exception:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            raise
+        if os.name != "nt":
+            try:
+                os.chmod(target, 0o755 if rel == "start.sh" else 0o644)
+            except OSError:
+                pass
     return len(staged_files)
 
 
@@ -435,6 +544,7 @@ def normalize_snap_history_entry(body: dict[str, Any], existing_created_at: int 
         "items": items,
         "results": results,
         "importedIds": imported_ids,
+        "loggedScoreId": str(body.get("loggedScoreId") or "").strip()[:60],
     }
 
 
@@ -679,6 +789,20 @@ def normalize_openai_base(base_url: str) -> str:
 
 def _is_local_ai_url(url: str) -> bool:
     return bool(re.match(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(/|$)", str(url or "").strip(), re.I))
+
+
+def _resolve_req_key(raw_key: str, target_url: str, ref_url: str, ref_key: str, label: str = "接口地址") -> str:
+    """Resolve an incoming key without ever reusing a stored key across different hosts or local endpoints."""
+    same_host = bool(target_url and ref_url and normalize_openai_base(target_url) == normalize_openai_base(ref_url))
+    if raw_key == "__KEEP__":
+        if not same_host and ref_url and not _is_local_ai_url(target_url):
+            raise ValueError(f"已切换新的{label}，请重新输入新接口的 API Key")
+        return ref_key if same_host else ""
+    if not raw_key:
+        if not same_host and ref_url and not _is_local_ai_url(target_url):
+            raise ValueError(f"已切换新的{label}，请填入新接口的 API Key 后再继续")
+        return ""
+    return raw_key
 
 
 def fetch_openai_models(cfg: dict[str, Any]) -> list[str]:
@@ -1376,6 +1500,11 @@ def _collect_draft_images(record: Any) -> list[str]:
         paper = snapshot.get("paper") if isinstance(snapshot, dict) else None
         if isinstance(paper, dict) and str(paper.get("fileUrl", "")).startswith("/files/"):
             urls.append(paper["fileUrl"])
+        qs = paper.get("questions") if isinstance(paper, dict) else (snapshot.get("extraQuestions") if isinstance(snapshot, dict) else None)
+        if isinstance(qs, list):
+            for q in qs:
+                if isinstance(q, dict) and str(q.get("paperFileUrl", "")).startswith("/files/"):
+                    urls.append(q["paperFileUrl"])
     return urls
 
 
@@ -1547,6 +1676,7 @@ def build_backup() -> dict[str, Any]:
         "drafts": drafts,
         "attempts": read_attempts(),
         "mistakes": mistakes,
+        "snapHistory": read_json_file(SNAP_HISTORY_PATH, []),
         "files": files,
         "missingFiles": missing,
     }
@@ -2127,12 +2257,16 @@ def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = Non
             write_json_file(staged / SNAP_HISTORY_PATH.name, [r for r in snap_hist if isinstance(r, dict)][:MAX_SNAP_HISTORY])
         if CONFIG_PATH.is_file():
             shutil.copy2(CONFIG_PATH, staged / CONFIG_PATH.name)
-        DATA_DIR.rename(previous)
+        release_std_log()
         try:
-            staged.rename(DATA_DIR)
-        except OSError:
-            previous.rename(DATA_DIR)
-            raise
+            DATA_DIR.rename(previous)
+            try:
+                staged.rename(DATA_DIR)
+            except OSError:
+                previous.rename(DATA_DIR)
+                raise
+        finally:
+            reopen_std_log()
     return previous.name
 
 
@@ -2341,6 +2475,8 @@ def build_grade_messages(body: dict[str, Any]) -> tuple[list[dict[str, Any]], bo
         content_parts.append({"type": "text", "text": f"【学生答题卡，第 {page_no} / {len(sheet_pages)} 页】"})
         content_parts.append({"type": "image_url", "image_url": {"url": image}})
 
+    attached_q_paper_imgs: set[str] = {paper_file_url} if paper_file_url else set()
+    attached_q_pdf_pages: set[tuple[str, int]] = set()
     for idx, q in enumerate(questions, start=1):
         qid = str(q.get("id", f"q{idx}"))
         ans_obj = answers.get(qid) or {}
@@ -2360,6 +2496,24 @@ def build_grade_messages(body: dict[str, Any]) -> tuple[list[dict[str, Any]], bo
         if py_summary:
             q_block += f"本地 Python 测试运行结果：{py_summary}\n"
         content_parts.append({"type": "text", "text": q_block})
+
+        q_paper_url = str(q.get("paperFileUrl") or "").strip()
+        q_source_page = int(q.get("sourcePage") or 0)
+        if q_paper_url and q_paper_url != paper_file_url:
+            if q_paper_url.endswith(".pdf") and q_source_page > 0 and pymupdf is not None:
+                if (q_paper_url, q_source_page) not in attached_q_pdf_pages:
+                    attached_q_pdf_pages.add((q_paper_url, q_source_page))
+                    for num, url in pdf_page_images(q_paper_url, {q_source_page}).items():
+                        has_images = True
+                        content_parts.append({"type": "text", "text": f"[第 {idx} 题原卷 PDF 第 {num} 页]"})
+                        content_parts.append({"type": "image_url", "image_url": {"url": url}})
+            elif q_paper_url not in attached_q_paper_imgs:
+                q_paper_img = file_to_data_url(q_paper_url)
+                if q_paper_img:
+                    attached_q_paper_imgs.add(q_paper_url)
+                    has_images = True
+                    content_parts.append({"type": "text", "text": f"[第 {idx} 题原卷图片]"})
+                    content_parts.append({"type": "image_url", "image_url": {"url": q_paper_img}})
 
         for ref_idx, ref_url in enumerate(ref_imgs, start=1):
             resolved_ref = ref_url if (isinstance(ref_url, str) and ref_url.startswith("data:image/")) else file_to_data_url(str(ref_url))
@@ -3946,7 +4100,12 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         else:
                             new_vkey = raw_vkey if new_vbase else ""
                     else:
-                        new_vkey = old["visionApiKey"] if new_vbase else ""
+                        same_vbase = (
+                            bool(new_vbase)
+                            and bool(old["visionBaseUrl"])
+                            and normalize_openai_base(new_vbase) == normalize_openai_base(old["visionBaseUrl"])
+                        )
+                        new_vkey = old["visionApiKey"] if same_vbase else ""
                     incoming_models = body.get("cachedModels")
                     cached_models = (
                         [str(m).strip() for m in incoming_models if str(m).strip()]
@@ -4008,21 +4167,17 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                     target_url = str(body.get("visionBaseUrl") or body.get("baseUrl") or stored["visionBaseUrl"] or stored["baseUrl"]).strip()
                     ref_url = stored["visionBaseUrl"] if stored["visionBaseUrl"] else stored["baseUrl"]
                     ref_key = stored["visionApiKey"] if stored["visionBaseUrl"] else stored["apiKey"]
+                    label = "视觉接口地址"
                 else:
                     raw_key = str(body.get("apiKey", "")).strip()
                     target_url = str(body.get("baseUrl") or stored["baseUrl"]).strip()
                     ref_url = stored["baseUrl"]
                     ref_key = stored["apiKey"]
-                if (
-                    raw_key in ("", "__KEEP__")
-                    and not _is_local_ai_url(target_url)
-                    and ref_url
-                    and normalize_openai_base(target_url) != normalize_openai_base(ref_url)
-                ):
-                    raise ValueError("已切换新的 Base URL，请填入新接口的 API Key 后再拉取模型")
+                    label = "Base URL"
+                resolved_key = _resolve_req_key(raw_key, target_url, ref_url, ref_key, label)
                 cfg = {
                     "baseUrl": target_url,
-                    "apiKey": ref_key if (not raw_key or raw_key == "__KEEP__") else raw_key,
+                    "apiKey": resolved_key,
                 }
                 models = fetch_openai_models(cfg)
                 if models and ref_url and normalize_openai_base(target_url) == normalize_openai_base(ref_url):
@@ -4101,7 +4256,10 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             "starterCode": str(q.get("starterCode") or ""),
                             "language": str(q.get("language") or ("c" if body.get("courseKind") == "c" else "python")),
                             "judgeCode": str(q.get("judgeCode") or ""),
-                            "extraFiles": _sanitize_extra_files(q.get("extraFiles")),
+                            "extraFiles": [
+                                {"name": name, "content": content}
+                                for name, content in _sanitize_extra_files(q.get("extraFiles"))
+                            ],
                             "testCases": q.get("testCases") if isinstance(q.get("testCases"), list) else [],
                         })
                     questions = norm_qs
@@ -4506,7 +4664,10 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         "sourcePage": src_page,
                         "paperFileUrl": paper_url,
                         "refImages": list(ref_imgs),
-                        "starterCode": "",
+                        "starterCode": str(orig_q.get("starterCode") or ""),
+                        "language": str(orig_q.get("language") or ("c" if subj == "c" else "python")),
+                        "judgeCode": str(orig_q.get("judgeCode") or ""),
+                        "extraFiles": orig_q.get("extraFiles") if isinstance(orig_q.get("extraFiles"), list) else [],
                         "testCases": list(m.get("testCases") or orig_q.get("testCases") or []),
                         "testsVerified": bool(m.get("testsVerified") or orig_q.get("testsVerified")),
                     })
@@ -4620,35 +4781,36 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 modality = str(body.get("modality", "text"))
                 raw_key = str(body.get("apiKey", "")).strip()
                 target_url = str(body.get("baseUrl") or stored["baseUrl"]).strip()
-                if (
-                    raw_key in ("", "__KEEP__")
-                    and not _is_local_ai_url(target_url)
-                    and stored["baseUrl"]
-                    and normalize_openai_base(target_url) != normalize_openai_base(stored["baseUrl"])
-                ):
-                    if modality != "image" or not str(body.get("visionBaseUrl") or "").strip():
-                        raise ValueError("已切换新的 Base URL，请填入新接口的 API Key 后再测试")
-                resolved_text_key = stored["apiKey"] if (not raw_key or raw_key == "__KEEP__") else raw_key
-
                 if "visionBaseUrl" in body:
                     target_vurl = str(body.get("visionBaseUrl") or "").strip()
                 else:
                     target_vurl = stored["visionBaseUrl"] if not body.get("baseUrl") else ""
                 raw_vkey = str(body.get("visionApiKey", "")).strip()
-                if target_vurl:
-                    if (
-                        raw_vkey in ("", "__KEEP__")
-                        and not _is_local_ai_url(target_vurl)
-                        and stored["visionBaseUrl"]
-                        and normalize_openai_base(target_vurl) != normalize_openai_base(stored["visionBaseUrl"])
-                    ):
-                        raise ValueError("已切换新的视觉接口地址，请填入视觉接口的 API Key 后再测试")
-                    resolved_vkey = stored["visionApiKey"] if (not raw_vkey or raw_vkey == "__KEEP__") else raw_vkey
+
+                text_mismatch_unfilled = (
+                    raw_key in ("", "__KEEP__")
+                    and not _is_local_ai_url(target_url)
+                    and stored["baseUrl"]
+                    and normalize_openai_base(target_url) != normalize_openai_base(stored["baseUrl"])
+                )
+                if modality == "image" and target_vurl:
+                    resolved_text_key = (
+                        stored["apiKey"]
+                        if text_mismatch_unfilled
+                        else _resolve_req_key(raw_key, target_url, stored["baseUrl"], stored["apiKey"], "Base URL")
+                    )
+                    resolved_vkey = _resolve_req_key(
+                        raw_vkey, target_vurl, stored["visionBaseUrl"], stored["visionApiKey"], "视觉接口地址"
+                    )
                 else:
-                    resolved_vkey = ""
+                    resolved_text_key = _resolve_req_key(raw_key, target_url, stored["baseUrl"], stored["apiKey"], "Base URL")
+                    resolved_vkey = (
+                        _resolve_req_key(raw_vkey, target_vurl, stored["visionBaseUrl"], stored["visionApiKey"], "视觉接口地址")
+                        if target_vurl else ""
+                    )
 
                 cfg = {
-                    "baseUrl": target_url,
+                    "baseUrl": stored["baseUrl"] if (modality == "image" and target_vurl and text_mismatch_unfilled) else target_url,
                     "apiKey": resolved_text_key,
                     "visionBaseUrl": target_vurl,
                     "visionApiKey": resolved_vkey,
@@ -4879,15 +5041,17 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             if not target_qs:
                                 raise ValueError("找不到要重批的题目。")
                             use_whole_pdf = False
+                            eff_total = round(sum(float(q.get("score", 0)) for q in target_qs), 1)
                         else:
                             only_q_ids = []
                             target_qs = all_qs
                             use_whole_pdf = bool(attempt.get("wholePdf"))
+                            eff_total = snapshot_paper["totalScore"]
                         body.update(
                             questions=target_qs, answers=attempt.get("answers", {}),
                             answerSheetImages=attempt.get("answerSheetImages", []),
                             paperTitle=snapshot_paper["title"], subject=snapshot_paper["subject"],
-                            totalScore=snapshot_paper["totalScore"], paperPrepared=snapshot_paper.get("prepared"),
+                            totalScore=eff_total, paperPrepared=snapshot_paper.get("prepared"),
                             sourceType=snapshot_paper.get("sourceType"), courseKind=snapshot_paper.get("courseKind"),
                             paperFileUrl=snapshot_paper.get("fileUrl", ""),
                             wholePdf=use_whole_pdf,
@@ -5492,13 +5656,30 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 removed_scores = 0
                 removed_files = 0
                 freed_bytes = 0
+                with MOBILE_UPLOAD.lock:
+                    active_mobile_urls = {
+                        str(ph.get("url")) for ph in MOBILE_UPLOAD.photos if isinstance(ph, dict) and ph.get("url")
+                    }
                 with DATA_LOCK:
+                    removed_paper_ids: set[str] = set()
                     if PAPERS_DIR.exists():
                         for pf in list(PAPERS_DIR.glob("*.json")):
                             p_obj = read_json_file(pf, None)
                             if isinstance(p_obj, dict) and p_obj.get("hidden"):
+                                if p_obj.get("id"):
+                                    removed_paper_ids.add(str(p_obj["id"]))
+                                removed_paper_ids.add(pf.stem)
                                 pf.unlink(missing_ok=True)
                                 removed_papers += 1
+                    drafts = read_json_file(DRAFTS_PATH, {})
+                    if isinstance(drafts, dict) and removed_paper_ids:
+                        draft_changed = False
+                        for pid_rm in removed_paper_ids:
+                            if pid_rm in drafts:
+                                drafts.pop(pid_rm, None)
+                                draft_changed = True
+                        if draft_changed:
+                            write_json_file(DRAFTS_PATH, drafts)
                     mistakes = read_json_file(MISTAKES_PATH, [])
                     if isinstance(mistakes, list):
                         kept_m = [m for m in mistakes if not (isinstance(m, dict) and m.get("hidden"))]
@@ -5515,7 +5696,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             st["scores"] = kept_scores
                             st["revision"] = int(st.get("revision") or 0) + 1
                             write_json_file(STATE_PATH, st)
-                    still_used = _collect_all_referenced_files(mistakes=mistakes)
+                    still_used = _collect_all_referenced_files(mistakes=mistakes, drafts=drafts) | active_mobile_urls
                     now_ts = time.time()
                     if FILES_DIR.exists():
                         for fp in list(FILES_DIR.iterdir()):
@@ -5594,7 +5775,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 obj = read_json_file(pfile, None)
                 if pfile.exists():
                     pfile.unlink()
-                candidates = [obj["fileUrl"]] if isinstance(obj, dict) and obj.get("fileUrl") else []
+                candidates = _collect_draft_images({"paper": obj}) if isinstance(obj, dict) else []
                 drafts = read_json_file(DRAFTS_PATH, {})
                 if isinstance(drafts, dict) and pid in drafts:
                     removed = drafts.pop(pid, None)

@@ -20,7 +20,9 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SERVER_PY = ROOT / "server.py"
@@ -1200,7 +1202,7 @@ class TestServerAndApi(unittest.TestCase):
             )
             try:
                 health = wait_for_health(base, proc)
-                self.assertEqual(health.get("version"), "1.2.0")
+                self.assertEqual(health.get("version"), "1.2.1")
                 html = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
                 token = extract_token(html)
                 headers = {"Origin": base, "X-ZJU-Token": token, "Content-Type": "application/json"}
@@ -1349,6 +1351,363 @@ class TestServerAndApi(unittest.TestCase):
                     proc.stdout.close()
                 if proc.stderr:
                     proc.stderr.close()
+
+    def test_check_github_update_variants(self) -> None:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import server
+
+        class DummyResp:
+            def __init__(self, payload: dict) -> None:
+                self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self) -> "DummyResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                self._buf.close()
+
+        # 1. HTTP 200 with newer version & zip asset
+        ok_payload = {
+            "tag_name": "v9.9.9",
+            "html_url": "https://github.com/moren214/zju-planning-assistant/releases/tag/v9.9.9",
+            "published_at": "2026-12-08T00:00:00Z",
+            "body": "notes",
+            "assets": [{"name": "ZJU-Study-Planner-v9.9.9.zip", "browser_download_url": "https://example.com/v9.9.9.zip"}],
+        }
+        with mock.patch("urllib.request.urlopen", return_value=DummyResp(ok_payload)):
+            res = server.check_github_update(timeout=2.0)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["hasUpdate"])
+        self.assertEqual(res["zipName"], "ZJU-Study-Planner-v9.9.9.zip")
+        self.assertEqual(res["zipDownloadUrl"], "https://example.com/v9.9.9.zip")
+
+        # 2. HTTP 404 -> noRelease
+        err404 = urllib.error.HTTPError("https://api.github.com/", 404, "Not Found", Message(), io.BytesIO(b"{}"))
+        with mock.patch("urllib.request.urlopen", side_effect=err404):
+            res404 = server.check_github_update(timeout=2.0)
+        self.assertTrue(res404["ok"])
+        self.assertTrue(res404["noRelease"])
+
+        # 3. HTTP 403 rate limit -> friendly rateLimited response with reset minutes
+        hdrs = Message()
+        hdrs["X-RateLimit-Reset"] = str(int(time.time()) + 600)
+        err403 = urllib.error.HTTPError("https://api.github.com/", 403, "rate limit exceeded", hdrs, io.BytesIO(b"{}"))
+        with mock.patch("urllib.request.urlopen", side_effect=err403):
+            res403 = server.check_github_update(timeout=2.0)
+        self.assertTrue(res403["ok"])
+        self.assertTrue(res403["rateLimited"])
+        self.assertGreaterEqual(res403["retryAfterMinutes"], 1)
+        self.assertIn("/releases", res403["releaseUrl"])
+
+        # 4. URLError, TimeoutError, and invalid JSON -> networkError fallback
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            res_net = server.check_github_update(timeout=2.0)
+        self.assertTrue(res_net["ok"])
+        self.assertTrue(res_net["networkError"])
+        self.assertIn("/releases", res_net["releaseUrl"])
+
+        with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("read timed out")):
+            res_to = server.check_github_update(timeout=2.0)
+        self.assertTrue(res_to["ok"])
+        self.assertTrue(res_to["networkError"])
+
+        class HtmlResp:
+            def __init__(self) -> None:
+                self._buf = io.BytesIO(b"<html>portal</html>")
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self) -> "HtmlResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                self._buf.close()
+
+        with mock.patch("urllib.request.urlopen", return_value=HtmlResp()):
+            res_json = server.check_github_update(timeout=2.0)
+        self.assertTrue(res_json["ok"])
+        self.assertTrue(res_json["networkError"])
+
+    def test_regression_fixes_backup_grade_extras_ai_isolation_and_release_perms(self) -> None:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import build_release
+
+        seen_auth_headers: list[str] = []
+
+        class MockAiHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                seen_auth_headers.append(str(self.headers.get("Authorization") or ""))
+                body = json.dumps({"data": [{"id": "local-model"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = json.loads(self.rfile.read(length).decode("utf-8"))
+                out = {
+                    "choices": [{
+                        "message": {
+                            "content": json.dumps({
+                                "summary": "单题重批通过",
+                                "weakPoints": [],
+                                "items": [{
+                                    "qId": "q1",
+                                    "got": 10,
+                                    "full": 10,
+                                    "status": "correct",
+                                    "feedback": "完全正确",
+                                    "standardSolution": "sol",
+                                    "topic": "极限定理",
+                                    "errorType": "",
+                                    "steps": [],
+                                    "isMistake": False,
+                                }],
+                            }, ensure_ascii=False)
+                        }
+                    }]
+                }
+                body = json.dumps(out).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        ai_port = free_port()
+        ai_srv = ThreadingHTTPServer(("127.0.0.1", ai_port), MockAiHandler)
+        threading.Thread(target=ai_srv.serve_forever, daemon=True).start()
+
+        with tempfile.TemporaryDirectory(prefix="zju_test_reg_") as tmp:
+            app_dir = pathlib.Path(tmp) / "app"
+            data_dir = app_dir / "data"
+            app_dir.mkdir(parents=True, exist_ok=True)
+            data_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(SERVER_PY, app_dir / "server.py")
+            shutil.copy2(HTML_PATH, app_dir / HTML_PATH.name)
+            shutil.copytree(ROOT / "assets", app_dir / "assets")
+
+            # Launch python with sys.stdout/stderr replaced via ensure_std_streams behavior?
+            # Verify via real subprocess first, plus direct restore_backup with server.log open.
+            port = free_port()
+            base = f"http://127.0.0.1:{port}"
+            env = {**os.environ, "PYTHONUTF8": "1"}
+            proc = subprocess.Popen(
+                [sys.executable, str(app_dir / "server.py"), "--port", str(port), "--no-browser"],
+                cwd=str(app_dir),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                env=env,
+            )
+            try:
+                wait_for_health(base, proc)
+                html = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
+                token = extract_token(html)
+                headers = {"Origin": base, "X-ZJU-Token": token, "Content-Type": "application/json"}
+
+                # 1. Dual AI key isolation: save remote key, then clear on visionBaseUrl change & no leak to local /api/ai/models
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/config",
+                    data=json.dumps({
+                        "baseUrl": "https://api.example-remote-a.com/v1",
+                        "apiKey": "secret-remote-key-1234",
+                        "textModel": "deepseek-flash",
+                        "visionBaseUrl": "https://vision-a.example.com/v1",
+                        "visionApiKey": "secret-vision-key-5678",
+                        "visionModel": "vl-1",
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+
+                cfg_vchg = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/config",
+                    data=json.dumps({
+                        "baseUrl": "https://api.example-remote-a.com/v1",
+                        "apiKey": "__KEEP__",
+                        "textModel": "deepseek-flash",
+                        "visionBaseUrl": "https://vision-b.example.com/v1",
+                        "visionModel": "vl-2",
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertFalse(cfg_vchg["hasVisionKey"])
+
+                seen_auth_headers.clear()
+                models_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/ai/models",
+                    data=json.dumps({"target": "text", "baseUrl": f"http://127.0.0.1:{ai_port}/v1", "apiKey": ""}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                self.assertEqual(models_res["models"], ["local-model"])
+                self.assertEqual(seen_auth_headers[-1], "")
+
+                # 2. /api/papers/upload saves extraFiles as list of dicts
+                up_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/papers/upload",
+                    data=json.dumps({
+                        "title": "C语言数据文件测试卷",
+                        "subject": "c_prog",
+                        "courseKind": "c",
+                        "totalScore": 20,
+                        "durationMins": 60,
+                        "questions": [
+                            {
+                                "prompt": "读 input.txt",
+                                "score": 10,
+                                "type": "code",
+                                "language": "c",
+                                "extraFiles": [{"name": "input.txt", "content": "42"}],
+                            },
+                            {
+                                "prompt": "第2题",
+                                "score": 10,
+                                "type": "code",
+                                "language": "c",
+                            },
+                        ],
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                paper = up_res["paper"]
+                self.assertEqual(paper["questions"][0]["extraFiles"], [{"name": "input.txt", "content": "42"}])
+
+                # 3. Single-question re-grade (onlyQuestionIds) on 2-question paper succeeds
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/config",
+                    data=json.dumps({
+                        "baseUrl": f"http://127.0.0.1:{ai_port}/v1",
+                        "apiKey": "",
+                        "textModel": "local-model",
+                        "visionModel": "",
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                aid = "att_subset_1"
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/attempts",
+                    data=json.dumps({
+                        "attempt": {
+                            "attemptId": aid,
+                            "updatedAt": int(time.time() * 1000),
+                            "paper": paper,
+                            "answers": {"q1": {"text": "int main(){return 0;}"}, "q2": {"text": ""}},
+                            "grading": {
+                                "totalScore": 0, "maxScore": 20, "hasPending": True,
+                                "items": [
+                                    {"qId": "q1", "got": 0, "full": 10, "status": "wrong"},
+                                    {"qId": "q2", "got": 0, "full": 10, "status": "wrong"},
+                                ],
+                            },
+                        }
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                grade_res = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/ai/grade",
+                    data=json.dumps({
+                        "attemptId": aid,
+                        "onlyQuestionIds": ["q1"],
+                        "questions": [paper["questions"][0]],
+                    }).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=5).read().decode("utf-8"))
+                self.assertTrue(grade_res["ok"])
+                self.assertEqual(grade_res["grading"]["totalScore"], 10.0)
+                self.assertEqual(grade_res["grading"]["maxScore"], 20.0)
+
+                # 4. JSON backup preserves snapHistory & cleanup purges hidden paper drafts
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/snap/history",
+                    data=json.dumps({"subject": "calc", "note": "bak_test", "items": [{"qId": "1", "number": "1"}], "results": {"1": {"status": "correct"}}}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                bk = json.loads(urllib.request.urlopen(urllib.request.Request(base + "/api/backup", headers={"X-ZJU-Token": token}), timeout=3).read().decode("utf-8"))
+                self.assertEqual(len((bk.get("backup") or {}).get("snapHistory") or []), 1)
+
+                pid = paper["id"]
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/drafts",
+                    data=json.dumps({"paperId": pid, "draft": {"paper": paper, "updatedAt": int(time.time() * 1000), "answers": {}}}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/papers/visibility",
+                    data=json.dumps({"paperId": pid, "hidden": True}).encode("utf-8"),
+                    headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/cleanup", data=b"{}", headers=headers, method="POST",
+                ), timeout=3).read().decode("utf-8"))
+                drafts_after = json.loads(urllib.request.urlopen(urllib.request.Request(base + "/api/drafts", headers={"X-ZJU-Token": token}), timeout=3).read().decode("utf-8"))
+                self.assertNotIn(pid, drafts_after.get("drafts") or {})
+
+                sd_req = urllib.request.Request(base + "/api/shutdown", data=b"{}", headers=headers, method="POST")
+                urllib.request.urlopen(sd_req, timeout=3).close()
+                proc.wait(timeout=5)
+            finally:
+                ai_srv.shutdown()
+                ai_srv.server_close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+
+            # 5. Direct restore_backup test while simulated pythonw server.log handle is held
+            import server as srv_mod
+            orig_data, orig_files = srv_mod.DATA_DIR, srv_mod.FILES_DIR
+            orig_paths = (srv_mod.CONFIG_PATH, srv_mod.STATE_PATH, srv_mod.DRAFTS_PATH, srv_mod.ATTEMPTS_PATH, srv_mod.MISTAKES_PATH, srv_mod.PAPERS_DIR, srv_mod.SNAP_HISTORY_PATH, srv_mod.AUTO_BACKUPS_DIR)
+            orig_std = (sys.stdout, sys.stderr, srv_mod._STD_LOG_FILE, list(srv_mod._STD_LOG_STREAMS))
+            try:
+                srv_mod.DATA_DIR = data_dir
+                srv_mod.FILES_DIR = data_dir / "files"
+                srv_mod.CONFIG_PATH = data_dir / "ai_config.json"
+                srv_mod.STATE_PATH = data_dir / "planner_state.json"
+                srv_mod.DRAFTS_PATH = data_dir / "drafts.json"
+                srv_mod.ATTEMPTS_PATH = data_dir / "attempts.json"
+                srv_mod.MISTAKES_PATH = data_dir / "mistakes.json"
+                srv_mod.PAPERS_DIR = data_dir / "papers"
+                srv_mod.SNAP_HISTORY_PATH = data_dir / "snap_history.json"
+                srv_mod.AUTO_BACKUPS_DIR = data_dir / "auto_backups"
+                sys.stdout = None  # type: ignore[assignment]
+                srv_mod._STD_LOG_STREAMS.clear()
+                srv_mod.ensure_std_streams()
+                bk_data = srv_mod.build_backup()
+                prev_name = srv_mod.restore_backup(bk_data)
+                self.assertTrue((app_dir / prev_name).is_dir())
+                self.assertIsNotNone(srv_mod._STD_LOG_FILE)
+                self.assertFalse(srv_mod._STD_LOG_FILE.closed)
+            finally:
+                srv_mod.release_std_log()
+                sys.stdout, sys.stderr = orig_std[0], orig_std[1]
+                srv_mod._STD_LOG_FILE = orig_std[2]
+                srv_mod._STD_LOG_STREAMS[:] = orig_std[3]
+                srv_mod.DATA_DIR, srv_mod.FILES_DIR = orig_data, orig_files
+                (srv_mod.CONFIG_PATH, srv_mod.STATE_PATH, srv_mod.DRAFTS_PATH, srv_mod.ATTEMPTS_PATH, srv_mod.MISTAKES_PATH, srv_mod.PAPERS_DIR, srv_mod.SNAP_HISTORY_PATH, srv_mod.AUTO_BACKUPS_DIR) = orig_paths
+
+            # 6. build_release sets 0o755 on start.sh
+            test_zip = pathlib.Path(tmp) / "rel_test.zip"
+            build_release.build_release(test_zip, "ZJU学习规划看板")
+            with zipfile.ZipFile(test_zip, "r") as zf:
+                sh_info = zf.getinfo("ZJU学习规划看板/start.sh")
+                self.assertEqual((sh_info.external_attr >> 16) & 0o777, 0o755)
 
 
 if __name__ == "__main__":
