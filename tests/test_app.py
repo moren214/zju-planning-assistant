@@ -1887,6 +1887,137 @@ class TestServerAndApi(unittest.TestCase):
                 if proc.stderr:
                     proc.stderr.close()
 
+    def test_pdf_page_png_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = pathlib.Path(tmp) / "data"
+            port = free_port()
+            env = {**os.environ, "ZJU_DATA_DIR": str(data_dir)}
+            proc = subprocess.Popen(
+                [sys.executable, str(SERVER_PY), "--port", str(port), "--no-browser"],
+                cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                health = wait_for_health(base, proc)
+                html_doc = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
+                token = extract_token(html_doc)
+                headers = {"Content-Type": "application/json", "X-ZJU-Token": token}
+
+                # 1. Invalid filenames rejected with 403; invalid page rejected with 400
+                for bad_path in ("/files/pdf-page/../secret.pdf?page=1", "/files/pdf-page/0123456789abcdef.png?page=1"):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(base + bad_path, timeout=3)
+                    self.assertEqual(ctx.exception.code, 403)
+                    ctx.exception.close()
+                with self.assertRaises(urllib.error.HTTPError) as ctx_bad_page:
+                    urllib.request.urlopen(base + "/files/pdf-page/0123456789abcdef.pdf?page=0", timeout=3)
+                self.assertEqual(ctx_bad_page.exception.code, 400)
+                ctx_bad_page.exception.close()
+
+                # 2. If PyMuPDF is installed, verify real 2-page PDF -> PNG rendering, auto-crop & manual box-crop
+                if health.get("pdfRaster"):
+                    import struct
+                    import pymupdf
+
+                    def _png_size(png_data: bytes) -> tuple[int, int]:
+                        self.assertTrue(png_data.startswith(b"\x89PNG\r\n\x1a\n"))
+                        w, h = struct.unpack(">II", png_data[16:24])
+                        return w, h
+
+                    pdf_name = "0123456789abcdef0123456789abcdef.pdf"
+                    pdf_path = data_dir / "files" / pdf_name
+                    pdf_path.parent.mkdir(parents=True, exist_ok=True)
+                    doc = pymupdf.open()
+                    p1 = doc.new_page(width=595, height=842)
+                    p1.insert_text((60, 80), "5. Evaluate the limit of sin(x)/x as x -> 0.")
+                    p1.insert_text((60, 240), "6. Find y''(0) where x = y*exp(y), y > -1.")
+                    p1.insert_text((60, 262), "   Show your steps clearly.")
+                    # Leave large blank answer area from y=280 to y=600
+                    p1.insert_text((60, 620), "7. Prove that the series converges uniformly.")
+                    p2 = doc.new_page(width=595, height=842)
+                    p2.insert_text((60, 72), "8. Page 2 Calculus Problem")
+                    doc.save(pdf_path)
+                    doc.close()
+
+                    with urllib.request.urlopen(base + f"/files/pdf-page/{pdf_name}?page=1", timeout=5) as r1:
+                        self.assertEqual(r1.status, 200)
+                        self.assertEqual(r1.headers.get("Content-Type"), "image/png")
+                        self.assertEqual(r1.headers.get("X-PDF-Page-Count"), "2")
+                        b1 = r1.read()
+                        _, full_h = _png_size(b1)
+                    with urllib.request.urlopen(base + f"/files/pdf-page/{pdf_name}?page=2", timeout=5) as r2:
+                        self.assertEqual(r2.status, 200)
+                        _png_size(r2.read())
+                    # Cached repeat hit
+                    with urllib.request.urlopen(base + f"/files/pdf-page/{pdf_name}?page=1", timeout=5) as r1c:
+                        self.assertEqual(r1c.read(), b1)
+                    # Out of range page -> 404
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_oof:
+                        urllib.request.urlopen(base + f"/files/pdf-page/{pdf_name}?page=3", timeout=3)
+                    self.assertEqual(ctx_oof.exception.code, 404)
+                    ctx_oof.exception.close()
+
+                    # Auto single-question crop for Question 6 -> compact height (< 45% of full page)
+                    crop_url = f"{base}/files/pdf-crop/{pdf_name}?page=1&num=6&q=y%27%27(0)"
+                    with urllib.request.urlopen(crop_url, timeout=5) as rc:
+                        self.assertEqual(rc.status, 200)
+                        self.assertEqual(rc.headers.get("Content-Type"), "image/png")
+                        crop_bytes = rc.read()
+                        _, crop_h = _png_size(crop_bytes)
+                        self.assertLess(crop_h, full_h * 0.45)
+
+                    # Missing question number -> 404
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_qmiss:
+                        urllib.request.urlopen(base + f"/files/pdf-crop/{pdf_name}?page=1&num=99", timeout=3)
+                    self.assertEqual(ctx_qmiss.exception.code, 404)
+                    ctx_qmiss.exception.close()
+
+                    # Manual box crop POST /api/pdf-crop -> saved /files/<hash>.png
+                    box_req = urllib.request.Request(
+                        base + "/api/pdf-crop",
+                        data=json.dumps({
+                            "fileUrl": f"/files/{pdf_name}",
+                            "page": 1,
+                            "rect": [0.06, 0.25, 0.92, 0.40],
+                        }).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    box_res = json.loads(urllib.request.urlopen(box_req, timeout=5).read().decode("utf-8"))
+                    self.assertTrue(box_res.get("ok"))
+                    self.assertRegex(box_res.get("url", ""), r"^/files/[0-9a-f]{64}\.png$")
+                    with urllib.request.urlopen(base + box_res["url"], timeout=3) as rsaved:
+                        _png_size(rsaved.read())
+
+                    # Invalid manual rect rejected with 400
+                    bad_box_req = urllib.request.Request(
+                        base + "/api/pdf-crop",
+                        data=json.dumps({
+                            "fileUrl": f"/files/{pdf_name}",
+                            "page": 1,
+                            "rect": [0.5, 0.5, 0.505, 0.505],
+                        }).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_box:
+                        urllib.request.urlopen(bad_box_req, timeout=3)
+                    self.assertEqual(ctx_box.exception.code, 400)
+                    ctx_box.exception.close()
+
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/shutdown", data=b"{}", headers=headers, method="POST"
+                ), timeout=3).close()
+                proc.wait(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()

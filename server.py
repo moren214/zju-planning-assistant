@@ -38,6 +38,7 @@ import urllib.request
 import uuid
 import webbrowser
 import zipfile
+from collections import OrderedDict
 from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -122,7 +123,7 @@ DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
 SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 GITHUB_REPO = "moren214/zju-planning-assistant"
 MAX_SNAP_HISTORY = 20
 MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
@@ -859,6 +860,374 @@ def pdf_page_images(file_url: str, page_numbers: set[int]) -> dict[int, str]:
             encoded = base64.b64encode(image.tobytes("jpeg", jpg_quality=86)).decode("ascii")
             images[number] = f"data:image/jpeg;base64,{encoded}"
     return images
+
+
+PDF_PAGE_FILENAME_RE = re.compile(r"[0-9a-f]{16,64}\.pdf")
+_PDF_PAGE_CACHE: OrderedDict[tuple[str, int, int], tuple[bytes, int]] = OrderedDict()
+_PDF_CROP_CACHE: OrderedDict[tuple[str, int, int, str, str], bytes] = OrderedDict()
+_PDF_PAGE_CACHE_LOCK = threading.Lock()
+MAX_PDF_PAGE_CACHE = 24
+MAX_PDF_CROP_CACHE = 48
+
+_PDF_YEAR_OR_SCORE_RE = re.compile(r"^\s*(?:\d{4}\s*[-—~～年]|\d{1,3}\s*分(?:\s|$|[，,。])|\d+\.\d+)")
+_PDF_第N题_RE = re.compile(r"^\s*第\s*(\d{1,2})\s*题(?:\s|$|[：:．.\)）])")
+_PDF_OUTER_Q_RE = re.compile(r"^\s*(\d{1,2})\s*(?:[\.．、\)\）](?!\d)|\s+(?=\S))")
+_PDF_PAREN_Q_RE = re.compile(r"^\s*[\(\（]\s*(\d{1,2})\s*[\)\）]")
+_PDF_SECTION_RE = re.compile(
+    r"^\s*(?:[一二三四五六七八九十]+\s*[、\.．\s]|第[一二三四五六七八九十]+大?题|"
+    r"(?:填空题|选择题|单项选择题|多项选择题|判断题|计算题|解答题|证明题|综合题|应用题)\b)"
+)
+_PDF_FOOTER_RE = re.compile(r"^\s*(?:第\s*\d+\s*页(?:\s*/\s*共\s*\d+\s*页)?|-\s*\d+\s*-|\d+\s*/\s*\d+|\d{1,3})\s*$")
+
+
+def _hint_tokens(text: str) -> set[str]:
+    clean = re.sub(r"[\s\$\\\{\}\^_`.,，。；;：:！!？?\(\)（）\[\]]+", "", str(text or "").lower())
+    if not clean:
+        return set()
+    tokens: set[str] = set()
+    for ch_seq in re.findall(r"[\u4e00-\u9fff]+|[a-z0-9]+", clean):
+        if len(ch_seq) == 1:
+            tokens.add(ch_seq)
+        else:
+            for i in range(len(ch_seq) - 1):
+                tokens.add(ch_seq[i : i + 2])
+    return tokens
+
+
+def _parse_question_number(raw: str) -> int | None:
+    m = re.search(r"(\d{1,2})", str(raw or ""))
+    if not m:
+        return None
+    val = int(m.group(1))
+    return val if 1 <= val <= 99 else None
+
+
+def locate_pdf_question_rect(page: Any, question_num: str, hint: str = "") -> Any | None:
+    """Locate the tight ink rectangle of a single question on a PDF page."""
+    fitz = get_pymupdf()
+    if fitz is None:
+        return None
+    pw = float(page.rect.width or 0)
+    ph = float(page.rect.height or 0)
+    if pw <= 0 or ph <= 0:
+        return None
+
+    text_dict = page.get_text("dict") or {}
+    raw_lines: list[dict[str, Any]] = []
+    for block in text_dict.get("blocks") or []:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines") or []:
+            spans = line.get("spans") or []
+            txt = "".join(str(sp.get("text") or "") for sp in spans).strip()
+            if not txt:
+                continue
+            bbox = line.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            x0, y0, x1, y1 = (float(v) for v in bbox)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            raw_lines.append({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "yc": 0.5 * (y0 + y1), "text": txt})
+
+    if len(raw_lines) < 2:
+        return None
+
+    # Detect 2-column layout only when clear left/right columns exist with minimal center crossing.
+    mid_x = pw * 0.5
+    left_only = sum(1 for ln in raw_lines if ln["x1"] <= mid_x + 4)
+    right_only = sum(1 for ln in raw_lines if ln["x0"] >= mid_x - 4)
+    crossing = sum(1 for ln in raw_lines if ln["x0"] < mid_x - 18 and ln["x1"] > mid_x + 18)
+    two_col = left_only >= 4 and right_only >= 4 and (crossing / max(len(raw_lines), 1)) < 0.12
+
+    col_ranges = [(0.0, mid_x + 8.0), (mid_x - 8.0, pw)] if two_col else [(0.0, pw)]
+    col_buckets: list[list[dict[str, Any]]] = [[] for _ in col_ranges]
+    for ln in raw_lines:
+        xc = 0.5 * (ln["x0"] + ln["x1"])
+        idx = 0 if (not two_col or xc < mid_x) else 1
+        col_buckets[idx].append(ln)
+
+    # Merge lines sharing the same visual row inside each column (e.g., "6." + prompt text).
+    col_rows: list[list[dict[str, Any]]] = []
+    for bucket in col_buckets:
+        bucket.sort(key=lambda r: (r["yc"], r["x0"]))
+        merged: list[dict[str, Any]] = []
+        for ln in bucket:
+            if merged and abs(ln["yc"] - merged[-1]["yc"]) <= 5.5:
+                prev = merged[-1]
+                prev_items = prev["items"]
+                prev_items.append(ln)
+                prev_items.sort(key=lambda it: it["x0"])
+                prev["x0"] = min(prev["x0"], ln["x0"])
+                prev["y0"] = min(prev["y0"], ln["y0"])
+                prev["x1"] = max(prev["x1"], ln["x1"])
+                prev["y1"] = max(prev["y1"], ln["y1"])
+                prev["yc"] = 0.5 * (prev["y0"] + prev["y1"])
+                prev["text"] = " ".join(it["text"] for it in prev_items).strip()
+            else:
+                merged.append(
+                    {
+                        "x0": ln["x0"],
+                        "y0": ln["y0"],
+                        "x1": ln["x1"],
+                        "y1": ln["y1"],
+                        "yc": ln["yc"],
+                        "text": ln["text"],
+                        "items": [ln],
+                    }
+                )
+        col_rows.append(merged)
+
+    def _classify_row(row: dict[str, Any]) -> tuple[str, int | None]:
+        t = row["text"]
+        if row["y0"] > ph - 45 and _PDF_FOOTER_RE.match(t):
+            return ("footer", None)
+        if _PDF_SECTION_RE.match(t):
+            return ("section", None)
+        if _PDF_YEAR_OR_SCORE_RE.match(t):
+            return ("text", None)
+        m_zh = _PDF_第N题_RE.match(t)
+        if m_zh:
+            return ("outer", int(m_zh.group(1)))
+        m_out = _PDF_OUTER_Q_RE.match(t)
+        if m_out:
+            return ("outer", int(m_out.group(1)))
+        m_par = _PDF_PAREN_Q_RE.match(t)
+        if m_par:
+            return ("paren", int(m_par.group(1)))
+        return ("text", None)
+
+    target_n = _parse_question_number(question_num)
+    hint_toks = _hint_tokens(hint)
+    candidates: list[tuple[int, int, str]] = []  # (col_idx, row_idx, kind)
+    all_q_starts: list[tuple[int, int, str]] = []
+    tagged_cols: list[list[tuple[str, int | None]]] = []
+
+    for c_idx, rows in enumerate(col_rows):
+        tags = [_classify_row(r) for r in rows]
+        tagged_cols.append(tags)
+        for r_idx, (kind, num) in enumerate(tags):
+            if kind in ("outer", "paren"):
+                all_q_starts.append((c_idx, r_idx, kind))
+                if target_n is not None and num == target_n:
+                    candidates.append((c_idx, r_idx, kind))
+
+    def _window_end_y(c_idx: int, r_idx: int, start_kind: str) -> float:
+        rows = col_rows[c_idx]
+        tags = tagged_cols[c_idx]
+        for j in range(r_idx + 1, len(rows)):
+            k, _ = tags[j]
+            if k in ("section", "footer"):
+                return float(rows[j]["y0"])
+            if k == "outer":
+                return float(rows[j]["y0"])
+            if k == "paren" and start_kind == "paren":
+                return float(rows[j]["y0"])
+        return ph - 20.0
+
+    def _score_candidate(c_idx: int, r_idx: int, start_kind: str) -> tuple[int, float]:
+        if not hint_toks:
+            return (1 if start_kind == "outer" else 0, 0.0)
+        y_end = _window_end_y(c_idx, r_idx, start_kind)
+        y_start = col_rows[c_idx][r_idx]["y0"]
+        snippet = " ".join(
+            r["text"] for r in col_rows[c_idx] if r["y0"] >= y_start - 2 and r["y0"] < y_end - 1
+        )
+        win_toks = _hint_tokens(snippet)
+        overlap = len(hint_toks & win_toks)
+        ratio = overlap / max(len(hint_toks), 1)
+        return (overlap, ratio)
+
+    chosen: tuple[int, int, str] | None = None
+    if len(candidates) == 1:
+        chosen = candidates[0]
+    elif len(candidates) > 1:
+        # Prefer outer numbers over parenthesized numbers on tie, and highest hint overlap.
+        chosen = max(
+            candidates,
+            key=lambda cand: (*_score_candidate(*cand), 1 if cand[2] == "outer" else 0),
+        )
+    elif all_q_starts and len(hint_toks) >= 4:
+        best = max(all_q_starts, key=lambda cand: _score_candidate(*cand))
+        overlap, ratio = _score_candidate(*best)
+        if overlap >= 3 or ratio >= 0.28:
+            chosen = best
+
+    if chosen is None:
+        return None
+
+    c_idx, r_idx, start_kind = chosen
+    col_x_min, col_x_max = col_ranges[c_idx]
+    rows = col_rows[c_idx]
+    y_start = float(rows[r_idx]["y0"])
+    y_limit = _window_end_y(c_idx, r_idx, start_kind)
+    if y_limit <= y_start + 6:
+        return None
+
+    ink_boxes: list[tuple[float, float, float, float]] = [
+        (r["x0"], r["y0"], r["x1"], r["y1"])
+        for r in rows
+        if r["y0"] >= y_start - 3.0 and r["y1"] <= y_limit - 1.5
+    ]
+
+    try:
+        for drw in page.get_drawings() or []:
+            rect = drw.get("rect")
+            if not rect:
+                continue
+            dx0, dy0, dx1, dy1 = float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)
+            dw, dh = dx1 - dx0, dy1 - dy0
+            if dw > 0.85 * pw and dh > 0.80 * ph:
+                continue
+            if dx1 < col_x_min or dx0 > col_x_max:
+                continue
+            if dy0 >= y_start - 4.0 and dy1 <= y_limit - 1.5 and (dw >= 4.0 or dh >= 4.0):
+                ink_boxes.append((max(dx0, col_x_min), dy0, min(dx1, col_x_max), dy1))
+    except Exception:
+        pass
+
+    try:
+        for im in page.get_image_info(xrefs=False) or []:
+            bbox = im.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            ix0, iy0, ix1, iy1 = (float(v) for v in bbox)
+            iw, ih = ix1 - ix0, iy1 - iy0
+            if iw > 0.88 * pw and ih > 0.85 * ph:
+                continue
+            if ix1 < col_x_min or ix0 > col_x_max:
+                continue
+            if iy0 >= y_start - 4.0 and iy1 <= y_limit - 1.5 and iw >= 12.0 and ih >= 12.0:
+                ink_boxes.append((max(ix0, col_x_min), iy0, min(ix1, col_x_max), iy1))
+    except Exception:
+        pass
+
+    if not ink_boxes:
+        return None
+
+    min_x0 = min(b[0] for b in ink_boxes)
+    min_y0 = min(b[1] for b in ink_boxes)
+    max_x1 = max(b[2] for b in ink_boxes)
+    max_y1 = max(b[3] for b in ink_boxes)
+    x0 = max(col_x_min, min_x0 - 18.0)
+    y0 = max(0.0, min_y0 - 12.0)
+    x1 = min(col_x_max, max_x1 + 18.0)
+    y1 = min(y_limit - 1.0, max_y1 + 16.0)
+    w, h = x1 - x0, y1 - y0
+    if w < 40.0 or h < 18.0:
+        return None
+    if len(all_q_starts) >= 2 and h > 0.88 * ph:
+        return None
+    return fitz.Rect(x0, y0, x1, y1)
+
+
+def render_pdf_question_crop_png(filename: str, page_num: int, question_num: str, hint: str = "") -> bytes:
+    """Auto-locate and render a single question from a PDF page into PNG bytes."""
+    if not PDF_PAGE_FILENAME_RE.fullmatch(filename):
+        raise PermissionError("Invalid PDF filename")
+    target = uploaded_file(f"/files/{filename}")
+    if target is None or not target.is_file():
+        raise FileNotFoundError("PDF file not found")
+    fitz = get_pymupdf()
+    if fitz is None:
+        raise RuntimeError("PyMuPDF unavailable")
+    mtime_ns = target.stat().st_mtime_ns
+    clean_num = str(question_num or "").strip()[:24]
+    clean_hint = str(hint or "").strip()[:80]
+    cache_key = (filename, mtime_ns, page_num, clean_num, clean_hint)
+    with _PDF_PAGE_CACHE_LOCK:
+        cached = _PDF_CROP_CACHE.get(cache_key)
+        if cached is not None:
+            _PDF_CROP_CACHE.move_to_end(cache_key)
+            return cached
+    with fitz.open(target) as document:
+        if document.needs_pass:
+            raise ValueError("PDF is encrypted")
+        total_pages = len(document)
+        if page_num < 1 or page_num > total_pages:
+            raise IndexError(f"Page {page_num} out of range (1..{total_pages})")
+        page = document[page_num - 1]
+        rect = locate_pdf_question_rect(page, clean_num, clean_hint)
+        if rect is None:
+            raise LookupError("Question region not found")
+        scale = min(3.0, max(2.2, 1400.0 / max(rect.width, 1.0)))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, colorspace=fitz.csRGB, alpha=False)
+        png_bytes = pix.tobytes("png")
+    with _PDF_PAGE_CACHE_LOCK:
+        _PDF_CROP_CACHE[cache_key] = png_bytes
+        _PDF_CROP_CACHE.move_to_end(cache_key)
+        while len(_PDF_CROP_CACHE) > MAX_PDF_CROP_CACHE:
+            _PDF_CROP_CACHE.popitem(last=False)
+    return png_bytes
+
+
+def render_pdf_rect_crop_png(filename: str, page_num: int, norm_rect: list[float]) -> bytes:
+    """Render a normalized [x0, y0, x1, y1] box on a PDF page to crisp PNG bytes."""
+    if not PDF_PAGE_FILENAME_RE.fullmatch(filename):
+        raise PermissionError("Invalid PDF filename")
+    target = uploaded_file(f"/files/{filename}")
+    if target is None or not target.is_file():
+        raise FileNotFoundError("PDF file not found")
+    fitz = get_pymupdf()
+    if fitz is None:
+        raise RuntimeError("PyMuPDF unavailable")
+    if not isinstance(norm_rect, list) or len(norm_rect) != 4:
+        raise ValueError("框选区域格式无效")
+    try:
+        rx0, ry0, rx1, ry1 = (float(v) for v in norm_rect)
+    except (TypeError, ValueError):
+        raise ValueError("框选坐标无效")
+    if not (0.0 <= rx0 < rx1 <= 1.0 and 0.0 <= ry0 < ry1 <= 1.0):
+        raise ValueError("框选范围越界")
+    if (rx1 - rx0) < 0.02 or (ry1 - ry0) < 0.02:
+        raise ValueError("框选区域过小，请拉大框选范围")
+    with fitz.open(target) as document:
+        if document.needs_pass:
+            raise ValueError("PDF 已加密")
+        if page_num < 1 or page_num > len(document):
+            raise ValueError(f"PDF 没有第 {page_num} 页")
+        page = document[page_num - 1]
+        pw, ph = float(page.rect.width), float(page.rect.height)
+        rect = fitz.Rect(rx0 * pw, ry0 * ph, rx1 * pw, ry1 * ph)
+        scale = min(3.2, max(2.2, 1500.0 / max(rect.width, 1.0)))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, colorspace=fitz.csRGB, alpha=False)
+        return pix.tobytes("png")
+
+
+def render_pdf_page_png(filename: str, page_num: int) -> tuple[bytes, int]:
+    """Render a single uploaded PDF page to PNG bytes with a bounded in-memory LRU cache."""
+    if not PDF_PAGE_FILENAME_RE.fullmatch(filename):
+        raise PermissionError("Invalid PDF filename")
+    target = uploaded_file(f"/files/{filename}")
+    if target is None or not target.is_file():
+        raise FileNotFoundError("PDF file not found")
+    fitz = get_pymupdf()
+    if fitz is None:
+        raise RuntimeError("PyMuPDF unavailable")
+    mtime_ns = target.stat().st_mtime_ns
+    cache_key = (filename, mtime_ns, page_num)
+    with _PDF_PAGE_CACHE_LOCK:
+        cached = _PDF_PAGE_CACHE.get(cache_key)
+        if cached is not None:
+            _PDF_PAGE_CACHE.move_to_end(cache_key)
+            return cached
+    with fitz.open(target) as document:
+        if document.needs_pass:
+            raise ValueError("PDF is encrypted")
+        total_pages = len(document)
+        if page_num < 1 or page_num > total_pages:
+            raise IndexError(f"Page {page_num} out of range (1..{total_pages})")
+        page = document[page_num - 1]
+        scale = min(2.4, 1600 / max(page.rect.width, page.rect.height, 1.0))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB, alpha=False)
+        png_bytes = pix.tobytes("png")
+    entry = (png_bytes, total_pages)
+    with _PDF_PAGE_CACHE_LOCK:
+        _PDF_PAGE_CACHE[cache_key] = entry
+        _PDF_PAGE_CACHE.move_to_end(cache_key)
+        while len(_PDF_PAGE_CACHE) > MAX_PDF_PAGE_CACHE:
+            _PDF_PAGE_CACHE.popitem(last=False)
+    return entry
 
 
 def is_placeholder_prompt(prompt: Any) -> bool:
@@ -3749,7 +4118,7 @@ log.textContent='选择照片后会自动扫描。可点「编辑」裁切或旋
                     if not detected or detected[0] == ".pdf":
                         raise ValueError("仅支持上传有效图片（PNG/JPG/WEBP/GIF）")
                     ext, _ = detected
-                    qs = urllib.parse.parse_qs(parsed.query)
+                    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                     target = str((qs.get("target") or ["sheet"])[0])[:80] or "sheet"
                     client_id = str((qs.get("photoId") or [""])[0])
                     if client_id and not RECORD_ID.fullmatch(client_id):
@@ -3962,6 +4331,83 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path.startswith("/files/pdf-crop/"):
+            if not self._verify_host():
+                return
+            name = path[len("/files/pdf-crop/"):]
+            if not PDF_PAGE_FILENAME_RE.fullmatch(name):
+                self.send_error(HTTPStatus.FORBIDDEN, "Invalid file path")
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            raw_page = (qs.get("page") or ["1"])[0]
+            try:
+                page_num = int(raw_page)
+                if page_num < 1:
+                    raise ValueError
+            except ValueError:
+                self.send_error(HTTPStatus.BAD_REQUEST, "Invalid page number")
+                return
+            q_num = str((qs.get("num") or [""])[0])[:24]
+            q_hint = str((qs.get("q") or [""])[0])[:80]
+            try:
+                png_bytes = render_pdf_question_crop_png(name, page_num, q_num, q_hint)
+            except RuntimeError:
+                self.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "PDF renderer unavailable")
+                return
+            except (FileNotFoundError, IndexError, LookupError):
+                self.send_error(HTTPStatus.NOT_FOUND, "Question crop not found")
+                return
+            except ValueError as exc:
+                self.send_error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png_bytes)))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'")
+            self.end_headers()
+            self.wfile.write(png_bytes)
+            return
+
+        if path.startswith("/files/pdf-page/"):
+            if not self._verify_host():
+                return
+            name = path[len("/files/pdf-page/"):]
+            if not PDF_PAGE_FILENAME_RE.fullmatch(name):
+                self.send_error(HTTPStatus.FORBIDDEN, "Invalid file path")
+                return
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            raw_page = (qs.get("page") or ["1"])[0]
+            try:
+                page_num = int(raw_page)
+                if page_num < 1:
+                    raise ValueError
+            except ValueError:
+                self.send_error(HTTPStatus.BAD_REQUEST, "Invalid page number")
+                return
+            try:
+                png_bytes, total_pages = render_pdf_page_png(name, page_num)
+            except RuntimeError:
+                self.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "PDF renderer unavailable")
+                return
+            except (FileNotFoundError, IndexError):
+                self.send_error(HTTPStatus.NOT_FOUND, "PDF page not found")
+                return
+            except ValueError as exc:
+                self.send_error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png_bytes)))
+            self.send_header("X-PDF-Page-Count", str(total_pages))
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'")
+            self.end_headers()
+            self.wfile.write(png_bytes)
             return
 
         if path.startswith("/files/"):
@@ -4273,6 +4719,27 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             if transaction_path().is_file():
                 with DATA_LOCK:
                     recover_result_transaction()
+            if path == "/api/pdf-crop":
+                file_url = str(body.get("fileUrl") or "").strip()
+                if not file_url.startswith("/files/"):
+                    raise ValueError("缺少有效的原卷 PDF 地址")
+                fname = file_url[len("/files/"):]
+                if not PDF_PAGE_FILENAME_RE.fullmatch(fname):
+                    raise PermissionError("无效的 PDF 文件名")
+                try:
+                    page_num = int(body.get("page") or 1)
+                except (TypeError, ValueError):
+                    raise ValueError("页码无效")
+                png_bytes = render_pdf_rect_crop_png(fname, page_num, body.get("rect"))
+                digest = hashlib.sha256(png_bytes).hexdigest()
+                out_name = f"{digest}.png"
+                with DATA_LOCK:
+                    FILES_DIR.mkdir(parents=True, exist_ok=True)
+                    out_path = FILES_DIR / out_name
+                    if not out_path.exists():
+                        out_path.write_bytes(png_bytes)
+                self._send_json(HTTPStatus.OK, {"ok": True, "url": f"/files/{out_name}"})
+                return
             if path == "/api/state":
                 st = body.get("state")
                 validate_planner_state(st)

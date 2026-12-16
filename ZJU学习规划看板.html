@@ -1308,17 +1308,34 @@
       font-size: 1.08em;
     }
 
+    .reading .katex {
+      font-size: 1.08em;
+    }
+    .katex .cjk_fallback,
+    .katex .mord.text {
+      font-family: var(--font);
+    }
+
     .math-inline {
-      display: inline-block; max-inline-size: 100%; overflow: auto hidden;
-      vertical-align: -.18em; padding-block: .08em; overscroll-behavior-inline: contain;
+      display: inline;
+      padding-inline: 0.18em;
+    }
+    .math-inline.is-overflow {
+      display: inline-block;
+      max-inline-size: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+      vertical-align: middle;
+      padding-block: 0.12em;
+      overscroll-behavior-inline: contain;
     }
     .math-inline:focus-visible { outline: 2px solid var(--calc); outline-offset: 1px; }
     .math-display, .katex-display {
       display: block;
       overflow-x: auto;
       overflow-y: hidden;
-      margin: 6px 0;
-      padding-block: .25em;
+      margin: 12px 0;
+      padding-block: 0.3em;
       white-space: normal;
     }
 
@@ -1779,8 +1796,304 @@
     .case-editor label { font-size: 12px; display: grid; gap: 4px; }
     .case-editor .checkbox-line { display: flex; align-items: center; }
     .mistake-row .reading { max-width: 78ch; }
+    .mistake-row.task-row {
+      padding: 14px 12px;
+      gap: 14px;
+      align-items: flex-start;
+    }
+    .mistake-row .row-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      line-height: 1.5;
+    }
+    .mistake-list-thumb {
+      width: 78px;
+      height: 58px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    #reviewPane {
+      padding: 28px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+    }
+    #reviewPane[hidden] { display: none; }
+    .review-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 18px;
+      flex-wrap: wrap;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .review-title-block {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+    #reviewTitle {
+      margin: 0;
+      font-size: 18.5px;
+      line-height: 1.45;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .review-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .review-question-card {
+      padding: 28px 32px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+      display: grid;
+      gap: 16px;
+    }
+    .review-q-heading {
+      font-size: 18px;
+      font-weight: 700;
+      line-height: 1.45;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+    .review-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .review-section-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-3);
+    }
+    .review-prompt-text.reading {
+      font-size: 17px;
+      line-height: 2.1;
+      letter-spacing: 0.015em;
+      color: var(--text);
+      padding: 2px 0;
+    }
+    .review-prompt-text .katex-display,
+    .review-prompt-text .math-display {
+      display: block;
+      text-align: center;
+      margin: 18px 0 22px;
+      padding: 8px 4px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .review-prompt-text .katex-display > .katex,
+    .review-prompt-text .math-display math {
+      font-size: 1.24em;
+    }
+    .review-media-gallery {
+      display: grid;
+      gap: 18px;
+    }
+    .review-media-gallery[hidden] { display: none; }
+    .review-q-figure {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .review-fig-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12.5px;
+      color: var(--text-2);
+    }
+    .review-fig-title {
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .review-fig-stage {
+      background: #ffffff;
+      padding: 20px 24px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 90px;
+    }
+    .review-fig-btn {
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: zoom-in;
+      display: block;
+      max-width: 100%;
+    }
+    .review-fig-btn img {
+      display: block;
+      max-width: 100%;
+      max-height: 440px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 4px;
+    }
+    dialog.pdf-crop-dialog {
+      width: min(980px, 95vw);
+      max-width: min(980px, 95vw);
+      max-height: 92vh;
+    }
+    #pdfCropDialog[open] {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #pdfCropDialog .dialog-head,
+    #pdfCropDialog .pdf-crop-tip,
+    #pdfCropDialog > .modal-foot {
+      flex: 0 0 auto;
+    }
+    .pdf-crop-tip {
+      margin: 0 0 10px;
+    }
+    .pdf-crop-viewport {
+      flex: 1 1 auto;
+      min-height: 220px;
+      overflow: auto;
+      background: #1e2430;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .pdf-crop-canvas-wrap {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+      cursor: crosshair;
+      background: #ffffff;
+      border-radius: 4px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+    }
+    .pdf-crop-canvas-wrap img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    .pdf-crop-box {
+      position: absolute;
+      border: 2px solid #2563eb;
+      background: rgba(37, 99, 235, 0.12);
+      box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.40);
+      pointer-events: none;
+    }
+    .pdf-crop-box[hidden] { display: none; }
+    .review-work-section {
+      display: grid;
+      gap: 14px;
+    }
+    .review-work-head {
+      display: grid;
+      gap: 4px;
+    }
+    .review-work-title {
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .review-work-hint {
+      font-size: 12.5px;
+      color: var(--text-3);
+      line-height: 1.5;
+    }
+    #reviewPane .ans-area {
+      min-height: 118px;
+      padding: 14px 16px;
+      line-height: 1.75;
+      font-size: 14.5px;
+    }
+    #reviewPane .paste-target {
+      padding: 12px 16px;
+      margin-top: 2px;
+    }
+    .review-solution-section {
+      display: grid;
+      gap: 18px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+    }
+    .review-solution-section[hidden] { display: none; }
+    .review-solution-section h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+    .review-sol-block {
+      padding: 18px 22px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      display: grid;
+      gap: 12px;
+    }
+    .review-sol-block .reading {
+      font-size: 15px;
+      line-height: 2.05;
+    }
+    .review-sol-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-2);
+    }
+    .review-answer-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+    }
+    .review-answer-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 8px;
+      overflow: hidden;
+    }
+    .review-answer-card button {
+      width: 100%;
+      border: 0;
+      padding: 0;
+      background: transparent;
+      cursor: zoom-in;
+      display: block;
+    }
+    .review-answer-card img {
+      display: block;
+      width: 100%;
+      max-height: 320px;
+      object-fit: contain;
+    }
     .review-toolbar {
-      position: sticky; bottom: 0; z-index: 3; margin-top: 10px; padding: 9px 0;
+      position: sticky; bottom: 0; z-index: 3; margin-top: 4px; padding: 14px 0 4px; gap: 10px;
       background: var(--surface); border-top: 1px solid var(--border);
     }
     .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -1887,7 +2200,7 @@
     .mistake-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-weight: 600; vertical-align: middle; }
     .mistake-tag.due { background: var(--danger-soft); color: var(--danger); }
     .mistake-tag.err { background: var(--warn-soft); color: var(--warn); }
-    .mistake-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12.5px; color: var(--text-2); margin: 3px 0 2px; line-height: 1.45; }
+    .mistake-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--text-2); margin: 6px 0 5px; line-height: 1.6; }
     .search-hit { background: var(--warn-soft); color: inherit; padding: 0 2px; border-radius: 3px; }
     .error-type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .error-type-chips .preset-chip.active { border-color: var(--calc); color: var(--calc); font-weight: 600; background: var(--calc-soft); }
@@ -1925,6 +2238,9 @@
       .paper-row.task-row { align-items: flex-start; }
       .paper-row .action-group { justify-content: flex-end; }
       .case-row { grid-template-columns: 1fr 1fr; }
+      #reviewPane { padding: 18px 16px; gap: 18px; }
+      .review-question-card { padding: 16px; gap: 14px; }
+      .review-fig-stage { padding: 10px; }
     }
     .img-scan {
       position: absolute; bottom: 2px; left: 2px; width: 33px; height: 22px; border-radius: 6px;
@@ -3421,7 +3737,7 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.2</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.3</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
       <label class="btn" id="updateZipLabel" for="updateZipFile">选择新版 .zip 一键更新</label>
@@ -3526,6 +3842,29 @@
       <button class="btn" id="scanRestoreOriginalBtn" type="button" hidden>恢复原片</button>
       <button class="btn btn-primary" id="scanApplyBtn" type="button">应用扫描效果</button>
     </div>
+  </div>
+</dialog>
+<dialog class="modal pdf-crop-dialog" id="pdfCropDialog">
+  <div class="dialog-head">
+    <h2>从原卷框选单题图片</h2>
+    <div class="action-group">
+      <button class="btn" id="pdfCropPrevBtn" type="button">上一页</button>
+      <span class="field-note" id="pdfCropPageLabel">第 1 页</span>
+      <button class="btn" id="pdfCropNextBtn" type="button">下一页</button>
+      <button data-close-dialog class="btn" type="button">关闭</button>
+    </div>
+  </div>
+  <p class="field-note pdf-crop-tip">按住鼠标拖动框选这道题的范围，松手即可调整范围并保存为本题专属原题图片。</p>
+  <div class="pdf-crop-viewport">
+    <div class="pdf-crop-canvas-wrap" id="pdfCropCanvasWrap">
+      <img id="pdfCropImg" alt="原卷页面" />
+      <div class="pdf-crop-box" id="pdfCropBox" hidden></div>
+    </div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn" id="pdfCropResetBtn" type="button">重新框选</button>
+    <button data-close-dialog class="btn" type="button">取消</button>
+    <button class="btn btn-primary" id="savePdfCropBtn" type="button" disabled>保存为本题原题图</button>
   </div>
 </dialog>
 <dialog class="modal" id="mobileUploadDialog">
@@ -5701,6 +6040,16 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
   const RELEASE_HISTORY = [
     {
+      version: '1.3.3',
+      date: '2026-12-16',
+      headline: '错题考卷式排版、大公式居中展示与单题原图裁切',
+      highlights: [
+        '重构错题复习页为考卷式独立题卡，显著拉大标题、原题、重做与解析分区间距，并移除原题区的「打开 PDF」按钮与整页预览。',
+        '修复行内公式基线错位与中英混排字体不一致问题；极限、积分、求和及复杂分式在错题题干中自动升级为居中展示式大公式独立成行。',
+        '后端新增带缓存的原卷 PDF 按题号单题自动裁切与手动框选微调保存接口，有图错题在列表中直接展示缩略图。',
+      ],
+    },
+    {
       version: '1.3.2',
       date: '2026-12-10',
       headline: '修复更新公告弹窗触发与宽度显示问题',
@@ -6330,6 +6679,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   const SOURCE_LABELS = { ai: 'AI 练习', pdf: 'PDF 原卷', image: '图片原卷', text: '文本题' };
   const GRADE_LABELS = { grading: 'AI 批改中', failed: '批改失败', review: '待确认核分', confirmed: '已归档', submitted: '已交卷' };
   const VALID_IMAGE = /^(?:\/files\/[0-9a-f]{16,64}\.(?:png|jpe?g|webp|gif)|data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)$/i;
+  const VALID_PDF_PAGE_IMAGE = /^\/files\/pdf-(?:page|crop)\/[0-9a-f]{16,64}\.pdf(?:\?[^"'<>]+)?$/i;
   const VALID_PAPER = /^(?:\/files\/[0-9a-f]{16,64}\.(?:pdf|png|jpe?g|webp|gif)|data:(?:application\/pdf|image\/(?:png|jpeg|webp|gif));base64,[A-Za-z0-9+/=]+)$/i;
   const draftQueues = new Map();
   const exam = {
@@ -6362,10 +6712,28 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const kLink = document.createElement('link');
     kLink.rel = 'stylesheet';
     kLink.href = '/assets/katex/katex.min.css';
-    kLink.onload = () => { katexHtmlReady = true; if (typeof renderAll === 'function' && booted) renderAll(); };
+    kLink.onload = () => {
+      katexHtmlReady = true;
+      if (typeof renderAll === 'function' && booted) {
+        renderAll();
+        if (typeof exam !== 'undefined' && exam.review) {
+          const active = exam.mistakes.find(x => x.id === exam.review.id);
+          if (active) updateReviewInPlace(active);
+        }
+      }
+    };
     document.head.appendChild(kLink);
   }
-  function renderFormatted(value, mathMode = true) {
+  function isHeavyPromptMath(tex) {
+    const clean = String(tex || '').trim();
+    if (!clean) return false;
+    if (/\\(?:i?i?int|oint|lim|limsup|liminf|sum|prod|bigcup|bigcap|begin\{)/.test(clean)) return true;
+    if (/\\(?:d?frac)\s*\{/.test(clean) && !/^\\(?:d?frac)\{[A-Za-z0-9]{1,2}\}\{[A-Za-z0-9]{1,2}\}$/.test(clean)) return true;
+    if (/\\left[\(\[\{]/.test(clean) && (/\\sqrt/.test(clean) || /\^\{[^}]{2,}\}/.test(clean))) return true;
+    return false;
+  }
+
+  function renderFormatted(value, mathMode = true, { promoteHeavyMath = false } = {}) {
     const source = String(value ?? '');
     const formulas = mathMode === 'explicit'
       ? /(?<!\\)(?:\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\))/g
@@ -6395,17 +6763,51 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     };
     const plain = text => {
       if (!mathMode || !window.katex) return formatEscapedPlain(text);
-      let html = '', index = 0;
+      const tokens = [];
+      let index = 0;
       for (const match of text.matchAll(formulas)) {
-        const gap = text.slice(index, match.index);
-        const displayMode = match[1] !== undefined || match[3] !== undefined;
-        let gapHtml = renderPlainGap(gap);
-        if (displayMode) gapHtml = gapHtml.replace(/\n+$/, '');
-        html += gapHtml + renderTex(match[1] ?? match[2] ?? match[3] ?? match[4], displayMode, match[0]);
+        const rawGap = text.slice(index, match.index);
+        const tex = match[1] ?? match[2] ?? match[3] ?? match[4];
+        const explicitDisplay = match[1] !== undefined || match[3] !== undefined;
+        const promoted = promoteHeavyMath && !explicitDisplay && isHeavyPromptMath(tex);
+        tokens.push({ gap: rawGap, tex, raw: match[0], display: explicitDisplay || promoted, promoted });
         index = match.index + match[0].length;
-        if (displayMode && text[index] === '\n') index++;
       }
-      return html + renderPlainGap(text.slice(index));
+      const tailGap = text.slice(index);
+      if (!promoteHeavyMath) {
+        let html = '';
+        for (const tk of tokens) {
+          let gapHtml = renderPlainGap(tk.gap);
+          if (tk.display) gapHtml = gapHtml.replace(/\n+$/, '');
+          html += gapHtml + renderTex(tk.tex, tk.display, tk.raw);
+        }
+        return html + renderPlainGap(tailGap.replace(/^\n(?=<)/, ''));
+      }
+      // Clean clause boundaries around promoted display equations
+      let html = '';
+      for (let i = 0; i < tokens.length; i++) {
+        const tk = tokens[i];
+        let g = tk.gap;
+        const prevPromoted = i > 0 && tokens[i - 1].promoted;
+        if (prevPromoted) g = g.replace(/^[，,、；;\s]+/, '');
+        if (tk.display) {
+          g = g.replace(/\s+$/, '');
+          const nextGap = (i + 1 < tokens.length ? tokens[i + 1].gap : tailGap);
+          if (tk.promoted && g && !/[：:？?\n]$/.test(g) && /^(?:[，,、。．.；;：:]|\s*$)/.test(nextGap.trimStart())) {
+            if (/[\u4e00-\u9fffA-Za-z0-9\)]$/.test(g)) g += '：';
+          }
+        }
+        html += renderPlainGap(g) + renderTex(tk.tex, tk.display, tk.raw);
+      }
+      let finalTail = tailGap;
+      if (tokens.length && tokens[tokens.length - 1].promoted) {
+        finalTail = finalTail.replace(/^[，,、；; \t]+/, '');
+        if (/^[。．.；;，,\s]+$/.test(finalTail)) finalTail = '';
+        else finalTail = finalTail.replace(/^\n+/, '');
+      } else if (tokens.length && tokens[tokens.length - 1].display) {
+        finalTail = finalTail.replace(/^\n/, '');
+      }
+      return html + renderPlainGap(finalTail);
     };
     let html = '', offset = 0;
     for (const match of source.matchAll(code)) {
@@ -6417,26 +6819,42 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   }
 
   if (typeof ResizeObserver !== 'undefined') {
-    const overflowObserver = new ResizeObserver(entries => {
-      for (const { target } of entries) {
-        if (target.scrollWidth > target.clientWidth + 1) {
-          target.tabIndex = 0;
-          target.title = '可横向滚动查看完整公式';
+    const syncInlineOverflow = container => {
+      const limit = container.clientWidth - 4;
+      if (limit <= 0) return;
+      for (const formula of container.querySelectorAll('.math-inline')) {
+        const wide = formula.classList.contains('is-overflow')
+          ? formula.scrollWidth > limit
+          : formula.getBoundingClientRect().width > limit;
+        formula.classList.toggle('is-overflow', wide);
+        if (wide) {
+          formula.tabIndex = 0;
+          formula.title = '可横向滚动查看完整公式';
         } else {
-          target.removeAttribute('tabindex');
-          target.removeAttribute('title');
+          formula.removeAttribute('tabindex');
+          formula.removeAttribute('title');
         }
       }
+    };
+    const overflowObserver = new ResizeObserver(entries => {
+      for (const { target } of entries) syncInlineOverflow(target);
     });
-    const formulasIn = node => node instanceof Element
-      ? (node.matches('.math-inline') ? [node] : node.querySelectorAll('.math-inline')) : [];
+    const containersWithMath = node => {
+      if (!(node instanceof Element)) return [];
+      const set = new Set();
+      if (node.matches('.math-inline') && node.parentElement) set.add(node.parentElement);
+      for (const m of node.querySelectorAll('.math-inline')) if (m.parentElement) set.add(m.parentElement);
+      return [...set];
+    };
     new MutationObserver(records => {
       for (const record of records) {
-        for (const node of record.removedNodes) {
-          for (const formula of formulasIn(node)) if (!formula.isConnected) overflowObserver.unobserve(formula);
-        }
         for (const node of record.addedNodes) {
-          for (const formula of formulasIn(node)) if (formula.isConnected) overflowObserver.observe(formula);
+          for (const box of containersWithMath(node)) {
+            if (box.isConnected) {
+              overflowObserver.observe(box);
+              syncInlineOverflow(box);
+            }
+          }
         }
       }
     }).observe(document.body, { childList: true, subtree: true });
@@ -7441,7 +7859,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   }
   let viewerContext = null;
   function showPicture(url, title, rotateSpec = '') {
-    if (!imageUrl(url)) return;
+    if (!imageUrl(url) && !VALID_PDF_PAGE_IMAGE.test(url)) return;
     $('answerSheetViewerTitle').textContent = title || '查看图片';
     $('answerSheetViewerImage').src = url;
     viewerContext = rotateSpec || null;
@@ -10055,6 +10473,173 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     });
   }
 
+  function pdfPageImageUrl(fileUrl, page = 1) {
+    if (!online || !healthInfo.pdfRaster || typeof fileUrl !== 'string') return '';
+    if (!/^\/files\/[0-9a-f]{16,64}\.pdf$/i.test(fileUrl)) return '';
+    const fname = fileUrl.slice('/files/'.length);
+    const p = Math.max(1, Number(page) || 1);
+    return '/files/pdf-page/' + encodeURIComponent(fname) + '?page=' + p;
+  }
+
+  function pdfQuestionCropUrl(fileUrl, page = 1, number = '', prompt = '') {
+    if (!online || !healthInfo.pdfRaster || typeof fileUrl !== 'string') return '';
+    if (!/^\/files\/[0-9a-f]{16,64}\.pdf$/i.test(fileUrl)) return '';
+    const fname = fileUrl.slice('/files/'.length);
+    const params = new URLSearchParams();
+    params.set('page', String(Math.max(1, Number(page) || 1)));
+    const numStr = String(number || '').trim().slice(0, 24);
+    if (numStr) params.set('num', numStr);
+    const hintStr = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (hintStr) params.set('q', hintStr);
+    return '/files/pdf-crop/' + encodeURIComponent(fname) + '?' + params.toString();
+  }
+
+  function renderReviewMetaRowHtml(item) {
+    const today = dateText();
+    const due = reviewDue(item);
+    const isDone = Boolean(item.mastered || item.resolved);
+    const isDue = Boolean(!isDone && due && due <= today);
+    const parts = [
+      '<span class="mistake-tag">' + esc(subjectLabel(item.subject, termOf(item))) + '</span>',
+      item.topic ? '<span class="mistake-tag">' + esc(item.topic) + '</span>' : '',
+      item.errorType ? '<span class="mistake-tag err">' + esc(item.errorType) + '</span>' : '',
+      item.lostScore ? '<span class="mistake-tag">扣 ' + esc(item.lostScore) + ' 分</span>' : '',
+      isDone
+        ? '<span class="mistake-tag">' + esc(item.resolved ? '核分已纠正' : '已掌握') + '</span>'
+        : '<span class="mistake-tag' + (isDue ? ' due' : '') + '">' + (isDue ? '今日到期 · ' : '') + '连续掌握 ' + Number(item.reviewStreak || 0) + '/3</span>',
+    ];
+    return parts.filter(Boolean).join('');
+  }
+
+  function renderReviewPromptHtml(item, ev) {
+    const validRefs = (ev.refImages || []).filter(imageUrl);
+    const isPdf = Boolean(ev.paperFileUrl && /^\/files\/[0-9a-f]{16,64}\.pdf$/i.test(ev.paperFileUrl));
+    const canPdfCrop = Boolean(isPdf && online && healthInfo.pdfRaster);
+    const mediaParts = [];
+    validRefs.forEach((url, idx) => {
+      const cap = validRefs.length > 1 ? '原题图片 ' + (idx + 1) + '/' + validRefs.length : '原题图片';
+      mediaParts.push(
+        '<figure class="review-q-figure">' +
+          '<div class="review-fig-bar">' +
+            '<span class="review-fig-title">' + esc(cap) + '</span>' +
+            '<div class="action-group">' +
+              (canPdfCrop && idx === 0 ? '<button class="btn" type="button" data-open-pdf-crop>重新框选</button>' : '') +
+              '<button class="btn" type="button" data-show-picture="' + esc(url) + '" data-picture-label="' + esc(cap) + '">放大查看</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="review-fig-stage">' +
+            '<button class="review-fig-btn" type="button" data-show-picture="' + esc(url) + '" data-picture-label="' + esc(cap) + '">' +
+              '<img src="' + esc(url) + '" alt="' + esc(cap) + '" loading="eager" />' +
+            '</button>' +
+          '</div>' +
+        '</figure>'
+      );
+    });
+    if (!validRefs.length) {
+      if (ev.paperFileUrl && imageUrl(ev.paperFileUrl)) {
+        mediaParts.push(
+          '<figure class="review-q-figure">' +
+            '<div class="review-fig-bar"><span class="review-fig-title">原题图片</span>' +
+              '<button class="btn" type="button" data-show-picture="' + esc(ev.paperFileUrl) + '" data-picture-label="原题图片">放大查看</button>' +
+            '</div>' +
+            '<div class="review-fig-stage"><button class="review-fig-btn" type="button" data-show-picture="' + esc(ev.paperFileUrl) + '" data-picture-label="原题图片">' +
+              '<img src="' + esc(ev.paperFileUrl) + '" alt="原题图片" loading="eager" />' +
+            '</button></div></figure>'
+        );
+      } else if (canPdfCrop) {
+        const cropSrc = pdfQuestionCropUrl(ev.paperFileUrl, ev.sourcePage || 1, ev.number || '', ev.prompt || '');
+        if (cropSrc) {
+          mediaParts.push(
+            '<figure class="review-q-figure review-auto-crop-fig">' +
+              '<div class="review-fig-bar">' +
+                '<span class="review-fig-title">原题图片（自动截取）</span>' +
+                '<div class="action-group">' +
+                  '<button class="btn" type="button" data-open-pdf-crop>框选微调</button>' +
+                  '<button class="btn" type="button" data-show-picture="' + esc(cropSrc) + '" data-picture-label="原题图片">放大查看</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="review-fig-stage">' +
+                '<button class="review-fig-btn" type="button" data-show-picture="' + esc(cropSrc) + '" data-picture-label="原题图片">' +
+                  '<img class="review-crop-img" src="' + esc(cropSrc) + '" alt="原题图片" loading="eager" />' +
+                '</button>' +
+              '</div>' +
+            '</figure>'
+          );
+        }
+      }
+    }
+    const qCode = ev.number ? 'Q' + ev.number : '原题';
+    const qMeta = [item.lostScore ? '扣 ' + item.lostScore + ' 分' : '', item.topic || ''].filter(Boolean).join(' · ');
+    return '<div class="review-q-heading">' + esc(qCode + (qMeta ? '（' + qMeta + '）' : '')) + '</div>' +
+      (mediaParts.length ? '<div class="review-media-gallery">' + mediaParts.join('') + '</div>' : '') +
+      (ev.prompt ? '<div class="reading review-prompt-text">' +
+        renderFormatted(ev.prompt, ev.code ? 'explicit' : true, { promoteHeavyMath: !ev.code }) + '</div>' : '') +
+      (!ev.prompt && !mediaParts.length ? '<p class="field-note">这条错题还没有题面图片或文字，可点右上角「编辑」补充。</p>' : '');
+  }
+
+  let pdfCropState = null;
+
+  function renderPdfCropBox() {
+    const box = $('pdfCropBox');
+    const saveBtn = $('savePdfCropBtn');
+    if (!box) return;
+    if (!pdfCropState?.rect) {
+      box.hidden = true;
+      if (saveBtn) saveBtn.disabled = true;
+      return;
+    }
+    const [x0, y0, x1, y1] = pdfCropState.rect;
+    box.hidden = false;
+    box.style.left = (x0 * 100).toFixed(2) + '%';
+    box.style.top = (y0 * 100).toFixed(2) + '%';
+    box.style.width = ((x1 - x0) * 100).toFixed(2) + '%';
+    box.style.height = ((y1 - y0) * 100).toFixed(2) + '%';
+    if (saveBtn) saveBtn.disabled = (x1 - x0) < 0.02 || (y1 - y0) < 0.02;
+  }
+
+  function loadPdfCropPage(pageNum, steppingDir = '') {
+    if (!pdfCropState) return;
+    const p = Math.max(1, Number(pageNum) || 1);
+    const src = pdfPageImageUrl(pdfCropState.fileUrl, p);
+    if (!src) return;
+    pdfCropState.prevPage = pdfCropState.page;
+    pdfCropState.page = p;
+    pdfCropState.stepping = steppingDir;
+    pdfCropState.rect = null;
+    renderPdfCropBox();
+    if ($('pdfCropPageLabel')) $('pdfCropPageLabel').textContent = '第 ' + p + ' 页';
+    if ($('pdfCropPrevBtn')) $('pdfCropPrevBtn').disabled = p <= 1;
+    if ($('pdfCropNextBtn')) $('pdfCropNextBtn').disabled = false;
+    if ($('pdfCropImg')) $('pdfCropImg').src = src;
+  }
+
+  function openPdfCropDialogForCurrentMistake() {
+    const review = exam.review;
+    if (!review) return;
+    const item = exam.mistakes.find(m => m.id === review.id);
+    if (!item) return;
+    const ev = mistakeEvidence(item);
+    if (!ev.paperFileUrl || !online || !healthInfo.pdfRaster) {
+      showToast('当前环境不支持从原卷框选切图。');
+      return;
+    }
+    const initPage = Math.max(1, Number(ev.sourcePage) || 1);
+    pdfCropState = {
+      mistakeId: item.id,
+      fileUrl: ev.paperFileUrl,
+      page: initPage,
+      prevPage: initPage,
+      stepping: '',
+      rect: null,
+      dragging: false,
+      startX: 0,
+      startY: 0,
+    };
+    loadPdfCropPage(initPage);
+    const dlg = $('pdfCropDialog');
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+
   function mistakeSummaryListItemHtml(item, today, tokens, checked) {
     const ev = mistakeEvidence(item);
     const due = reviewDue(item);
@@ -10069,12 +10654,13 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     } else if (rawPrompt) {
       previewHtml = '<div class="mistake-preview">' + highlightSearchText(rawPrompt.slice(0, 140), tokens) + '</div>';
     } else if (ev.refImages.length) {
-      previewHtml = '<div class="mistake-preview">[含 ' + ev.refImages.length + ' 张原题截图]</div>';
+      previewHtml = '<div class="mistake-preview">[含 ' + ev.refImages.length + ' 张原题图片]</div>';
     }
+    const thumbUrl = ev.refImages.find(imageUrl) || (imageUrl(ev.paperFileUrl) ? ev.paperFileUrl : '');
     const tags = [
       item.topic ? '<span class="mistake-tag">' + highlightSearchText(item.topic, tokens) + '</span>' : '',
       item.errorType ? '<span class="mistake-tag err">' + highlightSearchText(item.errorType, tokens) + '</span>' : '',
-      ev.refImages.length ? '<span class="mistake-tag">有图</span>' : '',
+      (ev.refImages.length || imageUrl(ev.paperFileUrl)) ? '<span class="mistake-tag">有图</span>' : '',
       !isDone && !item.hidden ? '<span class="mistake-tag' + (isDue ? ' due' : '') + '">' + (isDue ? '今日到期 · ' : '') + Number(item.reviewStreak || 0) + '/3</span>' : '',
       item.hidden ? '<span class="mistake-tag err">已删除</span>' : '',
     ].filter(Boolean).join(' ');
@@ -10085,8 +10671,9 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       item.lostScore ? esc('扣 ' + item.lostScore + ' 分') : '',
       item.note ? '避坑：' + highlightSearchText(String(item.note).slice(0, 36), tokens) : '',
     ].filter(Boolean).join(' · ');
-    return '<article class="task-row paper-row mistake-row"><label style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0;cursor:pointer">' +
+    return '<article class="task-row paper-row mistake-row"><label style="display:flex;align-items:flex-start;gap:12px;flex:1;min-width:0;cursor:pointer">' +
       '<input type="checkbox" class="row-check" data-mistake-select="' + esc(item.id) + '"' + (checked ? ' checked' : '') + ' />' +
+      (thumbUrl ? '<img class="mistake-list-thumb" src="' + esc(thumbUrl) + '" alt="题面缩略图" loading="lazy" />' : '') +
       '<div class="row-text"><div class="row-title">' + highlightSearchText(titleStr, tokens) + (tags ? ' ' + tags : '') + '</div>' +
       previewHtml + '<p class="row-sub">' + subParts + '</p></div></label><div class="action-group">' +
       (item.hidden
@@ -10384,28 +10971,27 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     exam.review = { id, queue, sessionKind, returnList, draft, images: draft.images, revealed: false, completed: false, lastOutcome: '', aiCheck: null, forcePractice: keepForce };
     openTab('exam');
     setExamMode('mistakes');
-    $('reviewPane').innerHTML = '<div class="tile-head"><h2 id="reviewTitle">' + esc(item.paperTitle + (evidence.number ? ' · 第 ' + evidence.number + ' 题' : '')) +
-      (item.topic ? ' <span class="row-tag">' + esc(item.topic) + '</span>' : '') +
-      (item.errorType ? ' <span class="mistake-tag err">' + esc(item.errorType) + '</span>' : '') + '</h2>' +
+    $('reviewPane').innerHTML = '<div class="review-header">' +
+      '<div class="review-title-block">' +
+        '<h2 id="reviewTitle">' + esc(item.paperTitle + (evidence.number ? ' · 第 ' + evidence.number + ' 题' : '')) + '</h2>' +
+        '<div class="review-meta-row" id="reviewMetaRow">' + renderReviewMetaRowHtml(item, evidence) + '</div>' +
+      '</div>' +
       '<div class="action-group">' + pagerHtml + '<button class="btn" type="button" data-export-single-mistake="' + esc(item.id) + '">导出此题</button>' +
       '<button class="btn" type="button" data-mistake-edit="' + esc(item.id) + '">编辑</button>' +
       '<button class="btn" type="button" id="closeReview">回到错题列表</button></div></div>' +
-      '<div id="reviewPromptArea">' +
-      (evidence.prompt ? '<div class="reading">' + renderFormatted(evidence.prompt, evidence.code ? 'explicit' : true) + '</div>' : '') +
-      (evidence.paperFileUrl ? paperLink(evidence.paperFileUrl, evidence.sourcePage,
-        evidence.sourcePage ? '打开 PDF 第 ' + evidence.sourcePage + ' 页' : '打开原卷') : '') +
-      (evidence.refImages.length ? '<div class="img-strip">' + photoStrip(evidence.refImages, '原题截图') + '</div>' : '') +
-      (!evidence.prompt && !evidence.paperFileUrl && !evidence.refImages.length ? '<p class="field-note">这条错题还没有题面，可点右上角「编辑」补充。</p>' : '') + '</div>' +
+      '<div id="reviewPromptArea" class="review-question-card">' + renderReviewPromptHtml(item, evidence) + '</div>' +
       ((item.resolved || item.mastered) && !keepForce ? ''
-        : '<div class="field"><span>这次重做（' + (evidence.code ? 'Tab 缩进，Ctrl+Enter 运行测例' : '纸上演算可留空或贴重做照片；先自己做完再点展开核对') + '）</span>' +
+        : '<div class="review-work-section"><div class="review-work-head">' +
+            '<span class="review-work-title">本次重做</span>' +
+            '<span class="review-work-hint">' + (evidence.code ? 'Tab 缩进，Ctrl+Enter 运行测例' : '纸上演算可留空或贴重做照片；先自己做完再点展开核对') + '</span>' +
+          '</div>' +
           (evidence.code
-            ? '<div class="action-group" style="margin-bottom:6px"><select id="reviewCodeLang" style="width:auto">' +
+            ? '<div class="action-group"><select id="reviewCodeLang" style="width:auto">' +
               optionsFor([['python', 'Python'], ['c', 'C (gcc)'], ['cpp', 'C++ (g++)']], evidence.language || 'python') + '</select>' +
               (evidence.judgeCode ? '<span class="field-note">含预设裁判代码</span>' : '') + '</div>' +
               '<div class="code-editor-wrap"><div class="code-gutter" aria-hidden="true">1</div>' +
               '<textarea id="reviewAnswer" class="code-area" spellcheck="false" placeholder="输入 Python / C / C++ 代码…"></textarea></div>'
             : '<textarea id="reviewAnswer" class="ans-area" spellcheck="false" placeholder="输入思路或关键结果，或在下方粘贴重做照片"></textarea>') +
-          '</div>' +
           (evidence.code
             ? '<div class="field"><label for="reviewCustomStdin">自定义输入</label><textarea id="reviewCustomStdin" rows="2"></textarea></div>' +
               '<div class="action-group">' +
@@ -10414,10 +11000,11 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
               '</div><div id="reviewRunOutput"></div>'
             : '<div class="paste-target" tabindex="0" data-paste-review>在此粘贴本次重做照片 <label class="btn">选择照片<input type="file" data-review-files accept="image/*" multiple hidden /></label>' +
               (online ? '<button class="btn" type="button" id="openReviewMobileBtn">手机扫码传图</button>' : '') +
-              '</div><div class="img-strip" id="reviewAnswerThumbs"></div>')) +
+              '</div><div class="img-strip" id="reviewAnswerThumbs"></div>') +
+          '</div>') +
       '<p class="field-note" id="reviewDraftStatus" role="status"></p>' +
       '<div id="aiCheckBox" hidden></div>' +
-      '<div id="revealedReview" hidden></div>' +
+      '<div id="revealedReview" class="review-solution-section" hidden></div>' +
       '<div class="action-group review-toolbar" id="reviewActionBar"></div>';
     fillReviewDraft(exam.review);
     renderReviewToolbar(item);
@@ -10459,14 +11046,19 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const display = $('revealedReview');
     if (!display) return;
     display.hidden = false;
-    display.innerHTML = '<hr /><h2>答案与上次作答核对</h2>' +
+    const prevImages = (item.images || []).filter(imageUrl);
+    display.innerHTML = '<h2>答案与上次作答核对</h2>' +
       (item.note ? '<div class="notice"><strong>我的避坑笔记：</strong>' + esc(item.note) + '</div>' : '') +
       '<div class="review-quick-note"><input id="reviewQuickNoteInput" maxlength="4000" value="' + esc(item.note || '') +
       '" placeholder="复盘时顺手补一句避坑笔记…"/><button class="btn" type="button" id="saveReviewQuickNoteBtn">保存笔记</button></div>' +
-      (item.userAnswer ? '<div class="reading"><strong>上次作答：</strong><br>' + (evidence.code ? codeView(item.userAnswer) : renderFormatted(item.userAnswer)) + '</div>' : '') +
-      (item.images?.length ? '<div class="img-strip">' + photoStrip(item.images, '上次手写作答') + '</div>' : '') +
-      (item.feedback ? '<div class="reading"><strong>上次批改反馈：</strong><br>' + renderFormatted(item.feedback, evidence.code ? 'explicit' : true) + '</div>' : '') +
-      (item.standardSolution ? '<div class="reading"><strong>标准解答：</strong><br>' + renderFormatted(item.standardSolution, evidence.code ? 'explicit' : true) + '</div>' : '') +
+      (item.userAnswer ? '<div class="review-sol-block"><span class="review-sol-label">上次作答</span>' +
+        (evidence.code ? codeView(item.userAnswer) : '<div class="reading">' + renderFormatted(item.userAnswer) + '</div>') + '</div>' : '') +
+      (prevImages.length ? '<div class="review-sol-block"><span class="review-sol-label">上次手写作答</span><div class="review-answer-gallery">' +
+        prevImages.map((u, idx) => '<div class="review-answer-card"><button type="button" data-show-picture="' + esc(u) +
+          '" data-picture-label="上次手写作答 ' + (idx + 1) + '"><img src="' + esc(u) + '" alt="上次手写作答 ' + (idx + 1) + '" loading="lazy" /></button></div>').join('') +
+        '</div></div>' : '') +
+      (item.feedback ? '<div class="review-sol-block"><span class="review-sol-label">上次批改反馈</span><div class="reading">' + renderFormatted(item.feedback, evidence.code ? 'explicit' : true) + '</div></div>' : '') +
+      (item.standardSolution ? '<div class="review-sol-block"><span class="review-sol-label">标准解答</span><div class="reading">' + renderFormatted(item.standardSolution, evidence.code ? 'explicit' : true) + '</div></div>' : '') +
       reviewHistoryHtml(item, evidence.code) +
       (reviewDue(item) ? '<p class="field-note">下次复习：' + esc(reviewDue(item)) + '（连续做对 ' + Number(item.reviewStreak || 0) + '/3 次掌握）</p>'
         : item.mastered ? '<p class="field-note">已掌握</p>' : '');
@@ -10517,17 +11109,12 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const ev = mistakeEvidence(item);
     const titleEl = $('reviewTitle');
     if (titleEl) {
-      titleEl.innerHTML = esc(item.paperTitle + (ev.number ? ' · 第 ' + ev.number + ' 题' : '')) +
-        (item.topic ? ' <span class="row-tag">' + esc(item.topic) + '</span>' : '') +
-        (item.errorType ? ' <span class="mistake-tag err">' + esc(item.errorType) + '</span>' : '');
+      titleEl.textContent = item.paperTitle + (ev.number ? ' · 第 ' + ev.number + ' 题' : '');
     }
+    const metaEl = $('reviewMetaRow');
+    if (metaEl) metaEl.innerHTML = renderReviewMetaRowHtml(item, ev);
     const promptEl = $('reviewPromptArea');
-    if (promptEl) {
-      promptEl.innerHTML = (ev.prompt ? '<div class="reading">' + renderFormatted(ev.prompt, ev.code ? 'explicit' : true) + '</div>' : '') +
-        (ev.paperFileUrl ? paperLink(ev.paperFileUrl, ev.sourcePage, ev.sourcePage ? '打开 PDF 第 ' + ev.sourcePage + ' 页' : '打开原卷') : '') +
-        (ev.refImages.length ? '<div class="img-strip">' + photoStrip(ev.refImages, '原题截图') + '</div>' : '') +
-        (!ev.prompt && !ev.paperFileUrl && !ev.refImages.length ? '<p class="field-note">这条错题还没有题面，可点右上角「编辑」补充。</p>' : '');
-    }
+    if (promptEl) promptEl.innerHTML = renderReviewPromptHtml(item, ev);
     if ($('revealedReview') && !$('revealedReview').hidden) showReviewSolution(item, ev);
     renderReviewToolbar(item);
   }
@@ -11344,6 +11931,10 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       else startReview(d.reviewOpen);
       return;
     }
+    if (control.hasAttribute('data-open-pdf-crop')) {
+      openPdfCropDialogForCurrentMistake();
+      return;
+    }
     if (d.reviewNext && exam.review) {
       startReview(d.reviewNext, exam.review.queue, exam.review.sessionKind);
       return;
@@ -11984,6 +12575,106 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const start = lines.slice(0, target).reduce((sum, text) => sum + text.length + 1, 0);
     input.focus();
     input.setSelectionRange(start, start + lines[target].length);
+  });
+  $('reviewPane').addEventListener('error', event => {
+    const img = event.target;
+    if (!img?.classList?.contains('review-crop-img')) return;
+    const fig = img.closest('.review-auto-crop-fig');
+    if (fig) {
+      fig.hidden = true;
+      const gallery = fig.closest('.review-media-gallery');
+      if (gallery && !gallery.querySelector('.review-q-figure:not([hidden])')) gallery.hidden = true;
+    }
+  }, true);
+  $('pdfCropImg')?.addEventListener('load', () => {
+    if (!pdfCropState) return;
+    pdfCropState.stepping = '';
+    pdfCropState.prevPage = pdfCropState.page;
+  });
+  $('pdfCropImg')?.addEventListener('error', () => {
+    if (!pdfCropState) return;
+    const step = pdfCropState.stepping;
+    pdfCropState.stepping = '';
+    if (step === 'next') {
+      const prev = Math.max(1, Number(pdfCropState.prevPage) || 1);
+      pdfCropState.page = prev;
+      if ($('pdfCropPageLabel')) $('pdfCropPageLabel').textContent = '第 ' + prev + ' 页';
+      if ($('pdfCropNextBtn')) $('pdfCropNextBtn').disabled = true;
+      $('pdfCropImg').src = pdfPageImageUrl(pdfCropState.fileUrl, prev);
+      showToast('已到原卷最后一页。');
+    }
+  });
+  $('pdfCropPrevBtn')?.addEventListener('click', () => {
+    if (pdfCropState && pdfCropState.page > 1) loadPdfCropPage(pdfCropState.page - 1, 'prev');
+  });
+  $('pdfCropNextBtn')?.addEventListener('click', () => {
+    if (pdfCropState) loadPdfCropPage(pdfCropState.page + 1, 'next');
+  });
+  $('pdfCropResetBtn')?.addEventListener('click', () => {
+    if (!pdfCropState) return;
+    pdfCropState.rect = null;
+    renderPdfCropBox();
+  });
+  $('pdfCropCanvasWrap')?.addEventListener('pointerdown', event => {
+    if (!pdfCropState || event.button !== 0) return;
+    const wrap = $('pdfCropCanvasWrap');
+    const r = wrap.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const x = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
+    const y = Math.max(0, Math.min(1, (event.clientY - r.top) / r.height));
+    pdfCropState.dragging = true;
+    pdfCropState.startX = x;
+    pdfCropState.startY = y;
+    pdfCropState.rect = [x, y, x, y];
+    wrap.setPointerCapture?.(event.pointerId);
+    renderPdfCropBox();
+  });
+  $('pdfCropCanvasWrap')?.addEventListener('pointermove', event => {
+    if (!pdfCropState?.dragging) return;
+    const wrap = $('pdfCropCanvasWrap');
+    const r = wrap.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const curX = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
+    const curY = Math.max(0, Math.min(1, (event.clientY - r.top) / r.height));
+    pdfCropState.rect = [
+      Math.min(pdfCropState.startX, curX),
+      Math.min(pdfCropState.startY, curY),
+      Math.max(pdfCropState.startX, curX),
+      Math.max(pdfCropState.startY, curY),
+    ];
+    renderPdfCropBox();
+  });
+  $('pdfCropCanvasWrap')?.addEventListener('pointerup', event => {
+    if (!pdfCropState?.dragging) return;
+    pdfCropState.dragging = false;
+    $('pdfCropCanvasWrap')?.releasePointerCapture?.(event.pointerId);
+    renderPdfCropBox();
+  });
+  $('savePdfCropBtn')?.addEventListener('click', async () => {
+    if (!pdfCropState?.rect) return;
+    const btn = $('savePdfCropBtn');
+    btn.disabled = true;
+    try {
+      const cropRes = await api('/api/pdf-crop', {
+        body: { fileUrl: pdfCropState.fileUrl, page: pdfCropState.page, rect: pdfCropState.rect },
+      });
+      const targetId = pdfCropState.mistakeId;
+      const item = exam.mistakes.find(m => m.id === targetId);
+      const oldRefs = item ? (mistakeEvidence(item).refImages || []).filter(imageUrl) : [];
+      const nextRefs = oldRefs.length > 1 ? [cropRes.url, ...oldRefs.slice(1)] : [cropRes.url];
+      const updRes = await api('/api/mistakes', {
+        body: { action: 'update', id: targetId, refImages: nextRefs },
+      });
+      exam.mistakes = updRes.mistakes;
+      const updated = exam.mistakes.find(m => m.id === targetId);
+      $('pdfCropDialog')?.close();
+      if (updated && exam.review?.id === targetId) updateReviewInPlace(updated);
+      showToast('已保存为本题原题图片。');
+    } catch (e) {
+      showToast('裁切保存失败：' + e.message);
+    } finally {
+      if ($('savePdfCropBtn')) $('savePdfCropBtn').disabled = !pdfCropState?.rect;
+    }
   });
   document.addEventListener('click', reactToExamAction);
   window.addEventListener('resize', () => { if (exam.arena) setArenaPane(exam.arena.pane); });
