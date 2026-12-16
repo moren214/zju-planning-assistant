@@ -2018,6 +2018,162 @@ class TestServerAndApi(unittest.TestCase):
                 if proc.stderr:
                     proc.stderr.close()
 
+    def test_bugfix_regressions_from_mistakes_cleanup_draft_delete_and_backup(self) -> None:
+        import importlib
+        import zipfile
+        sys.path.insert(0, str(ROOT))
+        try:
+            srv_mod = importlib.import_module("server")
+        finally:
+            if str(ROOT) in sys.path:
+                sys.path.remove(str(ROOT))
+
+        # 1. _collect_draft_images keeps both outer paper.fileUrl and inner gradedSnapshot paper.fileUrl
+        collected = srv_mod._collect_draft_images({
+            "paper": {"fileUrl": "/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf", "questions": []},
+            "gradedSnapshot": {
+                "paper": {"fileUrl": "/files/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf", "questions": []},
+            },
+        })
+        self.assertIn("/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf", collected)
+        self.assertIn("/files/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pdf", collected)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = pathlib.Path(tmp) / "data"
+            port = free_port()
+            env = {**os.environ, "ZJU_DATA_DIR": str(data_dir)}
+            proc = subprocess.Popen(
+                [sys.executable, str(SERVER_PY), "--port", str(port), "--no-browser"],
+                cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                wait_for_health(base, proc)
+                html_doc = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
+                token = extract_token(html_doc)
+                headers = {"Content-Type": "application/json", "X-ZJU-Token": token}
+
+                def post_json(path: str, payload: dict) -> dict:
+                    req = urllib.request.Request(
+                        base + path,
+                        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return json.loads(resp.read().decode("utf-8"))
+
+                # 2. /api/papers/from-mistakes succeeds for hand-entered & C mistakes (no UnboundLocalError)
+                m_res = post_json("/api/mistakes", {
+                    "items": [
+                        {
+                            "subject": "c",
+                            "paperTitle": "C 语言指针手录错题",
+                            "prompt": "写出交换两个整数的函数。",
+                            "questionType": "code",
+                        },
+                        {
+                            "subject": "calc",
+                            "paperTitle": "微积分手录错题",
+                            "prompt": r"求 $\lim_{x\to 0}\frac{\sin x}{x}$。",
+                            "questionType": "math",
+                        },
+                    ],
+                })
+                m_ids = m_res["savedIds"]
+                paper_res = post_json("/api/papers/from-mistakes", {"mistakeIds": m_ids})
+                self.assertTrue(paper_res.get("ok"))
+                qs = paper_res["paper"]["questions"]
+                self.assertEqual(len(qs), 2)
+                self.assertEqual(qs[0]["language"], "c")
+                self.assertEqual(qs[1]["language"], "python")
+
+                # 3. DELETE /api/drafts/<pid> rejects stale baseVersion with 409, accepts matching version
+                pid = paper_res["paper"]["id"]
+                dr1 = post_json("/api/drafts", {
+                    "paperId": pid,
+                    "baseVersion": 0,
+                    "draft": {"answers": {"q1": {"text": "v1"}}, "remainingSec": 600, "updatedAt": 1001},
+                })
+                ver1 = int(dr1["draft"]["updatedAt"])
+                dr2 = post_json("/api/drafts", {
+                    "paperId": pid,
+                    "baseVersion": ver1,
+                    "draft": {"answers": {"q1": {"text": "v2"}}, "remainingSec": 590, "updatedAt": 1002},
+                })
+                ver2 = int(dr2["draft"]["updatedAt"])
+                with self.assertRaises(urllib.error.HTTPError) as ctx_409:
+                    urllib.request.urlopen(urllib.request.Request(
+                        f"{base}/api/drafts/{pid}?baseVersion={ver1}",
+                        headers={"X-ZJU-Token": token},
+                        method="DELETE",
+                    ), timeout=3)
+                self.assertEqual(ctx_409.exception.code, 409)
+                ctx_409.exception.close()
+                # Draft v2 must still exist
+                drafts_after = json.loads(urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/drafts", headers={"X-ZJU-Token": token}, method="GET"
+                ), timeout=3).read().decode("utf-8"))
+                self.assertIn(pid, drafts_after.get("drafts", {}))
+                # Matching baseVersion deletes cleanly
+                urllib.request.urlopen(urllib.request.Request(
+                    f"{base}/api/drafts/{pid}?baseVersion={ver2}",
+                    headers={"X-ZJU-Token": token},
+                    method="DELETE",
+                ), timeout=3).close()
+
+                # 4. GET /api/backup-archive reports missing referenced attachments via header & manifest
+                valid_m = post_json("/api/mistakes", {
+                    "items": [{
+                        "subject": "calc",
+                        "paperTitle": "实图删盘测试",
+                        "prompt": "保留引用后再删磁盘文件",
+                        "refImages": ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="],
+                    }],
+                })
+                ref_url = valid_m["mistakes"][0]["refImages"][0]
+                ref_file = data_dir / "files" / ref_url.split("/files/")[1]
+                self.assertTrue(ref_file.exists())
+                ref_file.unlink()
+
+                with urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/backup-archive", headers={"X-ZJU-Token": token}, method="GET"
+                ), timeout=5) as bresp:
+                    self.assertEqual(bresp.headers.get("X-Backup-Missing-Count"), "1")
+                    zip_bytes = bresp.read()
+                with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                    manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+                    self.assertEqual(manifest.get("missingFiles"), [ref_file.name])
+
+                # 5. /api/cleanup aborts with 400 and preserves old files when mistakes.json is corrupted
+                old_file = data_dir / "files" / "dddddddddddddddddddddddddddddddd.png"
+                old_file.parent.mkdir(parents=True, exist_ok=True)
+                old_file.write_bytes(b"keep-me-safe")
+                stale_ts = time.time() - 180
+                os.utime(old_file, (stale_ts, stale_ts))
+                (data_dir / "mistakes.json").write_text("{corrupt-json", encoding="utf-8")
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx_clean:
+                    urllib.request.urlopen(urllib.request.Request(
+                        base + "/api/cleanup", data=b"{}", headers=headers, method="POST"
+                    ), timeout=5)
+                self.assertEqual(ctx_clean.exception.code, 400)
+                ctx_clean.exception.close()
+                self.assertTrue(old_file.exists())
+
+                urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/shutdown", data=b"{}", headers=headers, method="POST"
+                ), timeout=3).close()
+                proc.wait(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()

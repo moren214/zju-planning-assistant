@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -123,7 +124,7 @@ DRAFTS_PATH = DATA_DIR / "drafts.json"
 ATTEMPTS_PATH = DATA_DIR / "attempts.json"
 SNAP_HISTORY_PATH = DATA_DIR / "snap_history.json"
 AUTO_BACKUPS_DIR = DATA_DIR / "auto_backups"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 GITHUB_REPO = "moren214/zju-planning-assistant"
 MAX_SNAP_HISTORY = 20
 MAX_UPDATE_ZIP_BYTES = 20 * 1024 * 1024
@@ -274,6 +275,20 @@ def read_json_file(path: Path, default: Any) -> Any:
         except Exception:
             pass
         return default
+
+
+def read_json_file_strict(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        try:
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+            shutil.copy2(path, backup)
+        except Exception:
+            pass
+        raise ValueError(f"索引文件 {path.name} 读取失败，已中止操作以保护附件数据。") from exc
 
 
 def write_json_file(path: Path, data: Any) -> None:
@@ -1684,6 +1699,16 @@ def _kill_process_tree(pid: int) -> None:
             capture_output=True,
             timeout=3,
         )
+    else:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def _truncate_text(text: str, limit: int = MAX_PY_OUTPUT_CHARS) -> str:
@@ -1826,6 +1851,7 @@ def run_code(
                     errors="replace",
                     cwd=case_dir,
                     env=py_env,
+                    start_new_session=(os.name != "nt"),
                 )
                 try:
                     actual, stderr = proc.communicate(input=stdin_val, timeout=min(3.0, remaining))
@@ -2058,15 +2084,19 @@ def _collect_draft_images(record: Any) -> list[str]:
         if isinstance(url, str) and url.startswith("/files/")
     ]
     if isinstance(record, dict):
-        snapshot = record.get("gradedSnapshot", record)
-        paper = snapshot.get("paper") if isinstance(snapshot, dict) else None
-        if isinstance(paper, dict) and str(paper.get("fileUrl", "")).startswith("/files/"):
-            urls.append(paper["fileUrl"])
-        qs = paper.get("questions") if isinstance(paper, dict) else (snapshot.get("extraQuestions") if isinstance(snapshot, dict) else None)
-        if isinstance(qs, list):
-            for q in qs:
-                if isinstance(q, dict) and str(q.get("paperFileUrl", "")).startswith("/files/"):
-                    urls.append(q["paperFileUrl"])
+        seen_containers: list[dict[str, Any]] = []
+        for cand in (record, record.get("gradedSnapshot")):
+            if isinstance(cand, dict) and not any(cand is prev for prev in seen_containers):
+                seen_containers.append(cand)
+        for snapshot in seen_containers:
+            paper = snapshot.get("paper")
+            if isinstance(paper, dict) and str(paper.get("fileUrl", "")).startswith("/files/"):
+                urls.append(paper["fileUrl"])
+            qs = paper.get("questions") if isinstance(paper, dict) else snapshot.get("extraQuestions")
+            if isinstance(qs, list):
+                for q in qs:
+                    if isinstance(q, dict) and str(q.get("paperFileUrl", "")).startswith("/files/"):
+                        urls.append(q["paperFileUrl"])
     return urls
 
 
@@ -2163,10 +2193,13 @@ def summarize_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _collect_all_referenced_files(mistakes: Any = None, drafts: Any = None) -> set[str]:
+def _collect_all_referenced_files(mistakes: Any = None, drafts: Any = None, *, strict: bool = False) -> set[str]:
+    loader = read_json_file_strict if strict else read_json_file
     used: set[str] = set()
     if mistakes is None:
-        mistakes = read_json_file(MISTAKES_PATH, [])
+        mistakes = loader(MISTAKES_PATH, [])
+    if strict and MISTAKES_PATH.exists() and not isinstance(mistakes, list):
+        raise ValueError("索引文件 mistakes.json 格式异常，已中止操作以保护附件数据。")
     if isinstance(mistakes, list):
         for m in mistakes:
             if isinstance(m, dict):
@@ -2180,18 +2213,34 @@ def _collect_all_referenced_files(mistakes: Any = None, drafts: Any = None) -> s
                     if isinstance(img, str) and img.startswith("/files/"):
                         used.add(img)
     if drafts is None:
-        drafts = read_json_file(DRAFTS_PATH, {})
+        drafts = loader(DRAFTS_PATH, {})
+    if strict and DRAFTS_PATH.exists() and not isinstance(drafts, dict):
+        raise ValueError("索引文件 drafts.json 格式异常，已中止操作以保护附件数据。")
     if isinstance(drafts, dict):
         for dr in drafts.values():
             used.update(_collect_draft_images(dr))
-    for attempt in read_attempts().values():
-        used.update(_collect_draft_images(attempt))
-    for p in list_papers():
+    attempts = loader(ATTEMPTS_PATH, {})
+    if strict and ATTEMPTS_PATH.exists() and not isinstance(attempts, dict):
+        raise ValueError("索引文件 attempts.json 格式异常，已中止操作以保护附件数据。")
+    if isinstance(attempts, dict):
+        for attempt in attempts.values():
+            used.update(_collect_draft_images(attempt))
+    papers: list[dict[str, Any]] = []
+    if PAPERS_DIR.exists():
+        for pf in PAPERS_DIR.glob("*.json"):
+            p_obj = loader(pf, None)
+            if strict and not isinstance(p_obj, dict):
+                raise ValueError(f"试卷索引文件 {pf.name} 格式异常，已中止操作以保护附件数据。")
+            if isinstance(p_obj, dict) and p_obj.get("id"):
+                papers.append(p_obj)
+    for p in papers:
         furl = p.get("fileUrl")
         if isinstance(furl, str) and furl.startswith("/files/"):
             used.add(furl)
         used.update(_collect_draft_images({"paper": p}))
-    snap_history = read_json_file(SNAP_HISTORY_PATH, [])
+    snap_history = loader(SNAP_HISTORY_PATH, [])
+    if strict and SNAP_HISTORY_PATH.exists() and not isinstance(snap_history, list):
+        raise ValueError("索引文件 snap_history.json 格式异常，已中止操作以保护附件数据。")
     if isinstance(snap_history, list):
         for rec in snap_history:
             if isinstance(rec, dict):
@@ -2205,7 +2254,11 @@ def _collect_all_referenced_files(mistakes: Any = None, drafts: Any = None) -> s
 def _cleanup_unreferenced_files(candidates: list[str], mistakes: Any = None, drafts: Any = None) -> None:
     if not candidates:
         return
-    still_used = _collect_all_referenced_files(mistakes=mistakes, drafts=drafts)
+    try:
+        still_used = _collect_all_referenced_files(mistakes=mistakes, drafts=drafts, strict=True)
+    except ValueError as exc:
+        print(f"跳过附件自动清理：{exc}", file=sys.stderr)
+        return
     for url in set(candidates):
         if isinstance(url, str) and url.startswith("/files/") and url not in still_used:
             delete_file_by_url(url)
@@ -2718,7 +2771,7 @@ def build_mistakes_markdown_export(
     return buf.getvalue(), "application/zip", "zip"
 
 
-def build_backup_archive(output: Path) -> None:
+def build_backup_archive(output: Path) -> dict[str, Any]:
     papers = list_papers()
     drafts = read_json_file(DRAFTS_PATH, {})
     mistakes = read_json_file(MISTAKES_PATH, [])
@@ -2768,6 +2821,7 @@ def build_backup_archive(output: Path) -> None:
         if size + len(encoded) > MAX_ARCHIVE_BYTES:
             raise ValueError("归档数据超过 1 GiB。可直接备份本机 data 目录。")
         archive.writestr("manifest.json", encoded)
+    return {"filesCount": len(files), "missingFiles": missing}
 
 
 def restore_backup(backup: dict[str, Any], archive: zipfile.ZipFile | None = None) -> str:
@@ -4544,13 +4598,14 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 bundle = Path(directory) / "backup.zip"
                 try:
                     with DATA_LOCK:
-                        build_backup_archive(bundle)
+                        archive_info = build_backup_archive(bundle)
                 except (OSError, ValueError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                     return
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Length", str(bundle.stat().st_size))
+                self.send_header("X-Backup-Missing-Count", str(len(archive_info["missingFiles"])))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 with bundle.open("rb") as stream:
@@ -4663,7 +4718,10 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         with DATA_LOCK:
                             recover_result_transaction()
                             previous_dir = restore_backup(manifest, archive)
-                self._send_json(HTTPStatus.OK, {"ok": True, "previousDataDir": previous_dir})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "previousDataDir": previous_dir, "missingFiles": len(manifest.get("missingFiles") or [])},
+                )
             except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
@@ -4799,7 +4857,10 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
             if path == "/api/backup":
                 with DATA_LOCK:
                     previous_dir = restore_backup(body)
-                self._send_json(HTTPStatus.OK, {"ok": True, "previousDataDir": previous_dir})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "previousDataDir": previous_dir, "missingFiles": len(body.get("missingFiles") or [])},
+                )
                 return
 
             if path == "/api/drafts":
@@ -5390,12 +5451,15 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                 selected = [by_id[mid] for mid in id_set if mid in by_id]
                 if not selected:
                     raise ValueError("没有找到可用于组卷的错题。")
+                subj = str(body.get("subject") or selected[0].get("subject") or "calc")
+                term_id = str(body.get("termId") or selected[0].get("termId") or DEFAULT_TERM_ID)
                 questions = []
                 for idx, m in enumerate(selected, 1):
                     att = attempts.get(m.get("attemptId") or "") or {}
                     orig_qs = (att.get("paper") or {}).get("questions") or []
                     orig_q = next((q for q in orig_qs if q.get("id") == m.get("qId")), None) or {}
                     q_type = m.get("questionType") or orig_q.get("type") or "math"
+                    m_subj = str(m.get("subject") or subj)
                     prompt = m.get("prompt") or orig_q.get("prompt") or ""
                     if is_placeholder_prompt(prompt):
                         prompt = ""
@@ -5421,14 +5485,12 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         "paperFileUrl": paper_url,
                         "refImages": list(ref_imgs),
                         "starterCode": str(orig_q.get("starterCode") or ""),
-                        "language": str(orig_q.get("language") or ("c" if subj == "c" else "python")),
+                        "language": str(orig_q.get("language") or ("c" if m_subj == "c" else "python")),
                         "judgeCode": str(orig_q.get("judgeCode") or ""),
                         "extraFiles": orig_q.get("extraFiles") if isinstance(orig_q.get("extraFiles"), list) else [],
                         "testCases": list(m.get("testCases") or orig_q.get("testCases") or []),
                         "testsVerified": bool(m.get("testsVerified") or orig_q.get("testsVerified")),
                     })
-                subj = str(body.get("subject") or selected[0].get("subject") or "calc")
-                term_id = str(body.get("termId") or selected[0].get("termId") or DEFAULT_TERM_ID)
                 paper_id = "paper_" + uuid.uuid4().hex[:10]
                 paper = {
                     "id": paper_id,
@@ -6428,18 +6490,33 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                         str(ph.get("url")) for ph in MOBILE_UPLOAD.photos if isinstance(ph, dict) and ph.get("url")
                     }
                 with DATA_LOCK:
-                    removed_paper_ids: set[str] = set()
+                    paper_objs: list[tuple[Path, dict[str, Any]]] = []
                     if PAPERS_DIR.exists():
                         for pf in list(PAPERS_DIR.glob("*.json")):
-                            p_obj = read_json_file(pf, None)
-                            if isinstance(p_obj, dict) and p_obj.get("hidden"):
-                                if p_obj.get("id"):
-                                    removed_paper_ids.add(str(p_obj["id"]))
-                                removed_paper_ids.add(pf.stem)
-                                pf.unlink(missing_ok=True)
-                                removed_papers += 1
-                    drafts = read_json_file(DRAFTS_PATH, {})
-                    if isinstance(drafts, dict) and removed_paper_ids:
+                            p_obj = read_json_file_strict(pf, None)
+                            if not isinstance(p_obj, dict):
+                                raise ValueError(f"试卷索引文件 {pf.name} 格式异常，已中止清理以保护附件数据。")
+                            paper_objs.append((pf, p_obj))
+                    drafts = read_json_file_strict(DRAFTS_PATH, {})
+                    if not isinstance(drafts, dict):
+                        raise ValueError("索引文件 drafts.json 格式异常，已中止清理以保护附件数据。")
+                    mistakes = read_json_file_strict(MISTAKES_PATH, [])
+                    if not isinstance(mistakes, list):
+                        raise ValueError("索引文件 mistakes.json 格式异常，已中止清理以保护附件数据。")
+                    st = read_json_file_strict(STATE_PATH, None)
+                    if STATE_PATH.exists() and not isinstance(st, dict):
+                        raise ValueError("索引文件 planner_state.json 格式异常，已中止清理以保护附件数据。")
+                    _collect_all_referenced_files(mistakes=mistakes, drafts=drafts, strict=True)
+
+                    removed_paper_ids: set[str] = set()
+                    for pf, p_obj in paper_objs:
+                        if p_obj.get("hidden"):
+                            if p_obj.get("id"):
+                                removed_paper_ids.add(str(p_obj["id"]))
+                            removed_paper_ids.add(pf.stem)
+                            pf.unlink(missing_ok=True)
+                            removed_papers += 1
+                    if removed_paper_ids:
                         draft_changed = False
                         for pid_rm in removed_paper_ids:
                             if pid_rm in drafts:
@@ -6447,14 +6524,11 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                                 draft_changed = True
                         if draft_changed:
                             write_json_file(DRAFTS_PATH, drafts)
-                    mistakes = read_json_file(MISTAKES_PATH, [])
-                    if isinstance(mistakes, list):
-                        kept_m = [m for m in mistakes if not (isinstance(m, dict) and m.get("hidden"))]
-                        removed_mistakes = len(mistakes) - len(kept_m)
-                        if removed_mistakes:
-                            write_json_file(MISTAKES_PATH, kept_m)
-                        mistakes = kept_m
-                    st = read_json_file(STATE_PATH, None)
+                    kept_m = [m for m in mistakes if not (isinstance(m, dict) and m.get("hidden"))]
+                    removed_mistakes = len(mistakes) - len(kept_m)
+                    if removed_mistakes:
+                        write_json_file(MISTAKES_PATH, kept_m)
+                    mistakes = kept_m
                     if isinstance(st, dict) and isinstance(st.get("scores"), list):
                         old_scores = st["scores"]
                         kept_scores = [s for s in old_scores if not (isinstance(s, dict) and s.get("hidden"))]
@@ -6463,7 +6537,7 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
                             st["scores"] = kept_scores
                             st["revision"] = int(st.get("revision") or 0) + 1
                             write_json_file(STATE_PATH, st)
-                    still_used = _collect_all_referenced_files(mistakes=mistakes, drafts=drafts) | active_mobile_urls
+                    still_used = _collect_all_referenced_files(mistakes=mistakes, drafts=drafts, strict=True) | active_mobile_urls
                     now_ts = time.time()
                     if FILES_DIR.exists():
                         for fp in list(FILES_DIR.iterdir()):
@@ -6523,9 +6597,25 @@ class StudyPlannerHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/drafts/"):
             pid = path[len("/api/drafts/"):]
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            base_ver_raw = (qs.get("baseVersion") or [""])[0].strip()
+            base_ver: int | None = None
+            if base_ver_raw:
+                try:
+                    base_ver = int(base_ver_raw)
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "baseVersion 格式无效"})
+                    return
             with DATA_LOCK:
                 drafts = read_json_file(DRAFTS_PATH, {})
                 if isinstance(drafts, dict) and pid in drafts:
+                    current_ver = int((drafts[pid] or {}).get("updatedAt") or 0) if isinstance(drafts[pid], dict) else 0
+                    if base_ver is not None and current_ver and base_ver != current_ver:
+                        self._send_json(
+                            HTTPStatus.CONFLICT,
+                            {"ok": False, "error": "这份试卷的草稿已在另一个标签页更新，请刷新后再取消。"},
+                        )
+                        return
                     removed = drafts.pop(pid, None)
                     write_json_file(DRAFTS_PATH, drafts)
                     _cleanup_unreferenced_files(_collect_draft_images(removed), drafts=drafts)

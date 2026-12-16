@@ -1743,6 +1743,36 @@
     .thumb-button { border: 0; padding: 0; background: transparent; cursor: zoom-in; }
     .q-prompt, .reading { font-size: 15px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
     .q-prompt:empty, .reading:empty { display: none; }
+    .q-prompt {
+      font-size: 15.5px;
+      line-height: 1.9;
+      letter-spacing: 0.01em;
+      margin-bottom: 12px;
+    }
+    .q-prompt .katex { font-size: 1.08em; }
+    .q-prompt .katex-display,
+    .q-prompt .math-display {
+      display: block;
+      text-align: center;
+      margin: 14px 0 18px;
+      padding: 6px 4px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .q-prompt .katex-display > .katex,
+    .q-prompt .math-display math { font-size: 1.18em; }
+    .grade-context .q-prompt {
+      font-size: 14.5px;
+      line-height: 1.8;
+      margin-bottom: 6px;
+    }
+    .grade-context .q-prompt .katex-display,
+    .grade-context .q-prompt .math-display {
+      margin: 10px 0 12px;
+      padding: 4px 2px;
+    }
+    .grade-context .q-prompt .katex-display > .katex,
+    .grade-context .q-prompt .math-display math { font-size: 1.12em; }
     .reading pre, .q-prompt pre {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
       padding: 9px; margin: 8px 0; overflow-x: auto; font: 13px/1.55 var(--mono); white-space: pre;
@@ -1861,6 +1891,13 @@
       display: grid;
       gap: 16px;
     }
+    .review-q-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
     .review-q-heading {
       font-size: 18px;
       font-weight: 700;
@@ -1868,6 +1905,7 @@
       color: var(--text);
       letter-spacing: 0.01em;
     }
+    .review-crop-fallback-btn[hidden] { display: none; }
     .review-section-head {
       display: flex;
       align-items: center;
@@ -2200,8 +2238,21 @@
     .mistake-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-weight: 600; vertical-align: middle; }
     .mistake-tag.due { background: var(--danger-soft); color: var(--danger); }
     .mistake-tag.err { background: var(--warn-soft); color: var(--warn); }
-    .mistake-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--text-2); margin: 6px 0 5px; line-height: 1.6; }
+    .mistake-preview {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      font-size: 13.5px;
+      color: var(--text-2);
+      margin: 6px 0 6px;
+      padding: 2px 0;
+      line-height: 1.85;
+    }
+    .mistake-preview .katex { font-size: 1.02em; }
+    .mistake-preview .math-inline { padding-inline: 0.14em; }
     .search-hit { background: var(--warn-soft); color: inherit; padding: 0 2px; border-radius: 3px; }
+    .search-hit-math { background: var(--warn-soft); border-radius: 4px; padding: 1px 4px; }
     .error-type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .error-type-chips .preset-chip.active { border-color: var(--calc); color: var(--calc); font-weight: 600; background: var(--calc-soft); }
     .review-quick-note { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
@@ -2360,7 +2411,7 @@
     .snap-q-chip.is-running { border-color: var(--calc); color: var(--calc); background: var(--calc-soft); }
     .snap-q-chip.is-failed { border-style: dashed; border-color: var(--danger); color: var(--danger); }
     .snap-card {
-      border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; padding: 12px 14px;
+      border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; padding: 16px 18px;
       background: var(--surface); margin-top: 10px; scroll-margin-top: 16px;
     }
     .snap-card.status-correct { border-left-color: var(--ok); }
@@ -2381,6 +2432,31 @@
       background: rgba(185, 28, 28, 0.06); font-size: 13.5px; line-height: 1.6;
     }
     .snap-section-label { font-size: 12px; font-weight: 650; color: var(--text-2); margin: 8px 0 3px; }
+    .snap-prompt-text.reading {
+      font-size: 15.5px;
+      line-height: 1.95;
+      letter-spacing: 0.01em;
+      padding: 10px 14px;
+      margin: 4px 0 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .snap-prompt-text .katex-display,
+    .snap-prompt-text .math-display,
+    .print-prompt-text .katex-display,
+    .print-prompt-text .math-display {
+      display: block;
+      text-align: center;
+      margin: 14px 0 16px;
+      padding: 6px 4px;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+    .snap-prompt-text .katex-display > .katex,
+    .snap-prompt-text .math-display math,
+    .print-prompt-text .katex-display > .katex,
+    .print-prompt-text .math-display math { font-size: 1.18em; }
     .snap-card-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .snap-result-footer {
       position: sticky; bottom: 0; z-index: 4; margin-top: 12px; padding-block: 9px;
@@ -3082,6 +3158,30 @@
       color: var(--text-2);
       line-height: 1.6;
     }
+    #whatsNewBody {
+      max-height: 60vh;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .whatsnew-prev-block {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+      display: grid;
+      gap: 7px;
+    }
+    .whatsnew-prev-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .whatsnew-prev-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 0;
+    }
   </style>
   <style id="customColorThemeStyle"></style>
   <style id="customLayoutThemeStyle"></style>
@@ -3737,7 +3837,7 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.3</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.4</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
       <label class="btn" id="updateZipLabel" for="updateZipFile">选择新版 .zip 一键更新</label>
@@ -4525,6 +4625,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       throw error;
     }
     if (response.status === 403) markServiceOffline();
+    if (options.blobWithHeaders && response.ok) return { blob: await response.blob(), headers: response.headers };
     if (options.blob && response.ok) return response.blob();
     let result;
     try { result = await response.json(); }
@@ -4585,7 +4686,8 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
               showToast('当前使用的自定义配色已移除，已恢复默认配色。');
               await loadCustomThemes({ applyAfter: false });
             } else if (resp.ok) {
-              colorStyleEl.textContent = await resp.text();
+              const cssText = await resp.text();
+              if (seq === colorThemeFetchSeq && preferences.colorTheme === ct) colorStyleEl.textContent = cssText;
             }
           }
         } catch {}
@@ -4614,7 +4716,8 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
               showToast('当前使用的自定义排版已移除，已恢复默认排版。');
               await loadCustomThemes({ applyAfter: false });
             } else if (resp.ok) {
-              layoutStyleEl.textContent = await resp.text();
+              const cssText = await resp.text();
+              if (seq === layoutThemeFetchSeq && preferences.layoutStyle === lt) layoutStyleEl.textContent = cssText;
             }
           }
         } catch {}
@@ -5881,8 +5984,12 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     try {
       await flushPlanner();
       await flushDrafts();
-      download(await api('/api/backup-archive', { blob: true }), 'ZJU学习完整备份_' + dateText() + '.zip');
-      showToast('已导出本机 ZIP 备份。');
+      const { blob, headers } = await api('/api/backup-archive', { blobWithHeaders: true });
+      download(blob, 'ZJU学习完整备份_' + dateText() + '.zip');
+      const missingCount = Number(headers.get('X-Backup-Missing-Count') || 0);
+      showToast(missingCount > 0
+        ? '已导出本机 ZIP 备份，但有 ' + missingCount + ' 个历史引用附件在本机缺失（未打入包内）。'
+        : '已导出本机 ZIP 备份。');
     } catch (error) { showToast('导出失败。' + error.message); }
     finally { $('exportBtn').disabled = false; }
   }
@@ -5901,9 +6008,12 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
         await flushPlanner();
         await flushDrafts();
         restoring = true;
-        await api(isZip ? '/api/backup-archive' : '/api/backup', { body: isZip ? file : parsed });
+        const restoreRes = await api(isZip ? '/api/backup-archive' : '/api/backup', { body: isZip ? file : parsed });
         storeCache(PENDING_KEY, null, sessionStorage);
         storeCache(STORAGE_KEY, null);
+        if (isZip && Number(restoreRes?.missingFiles) > 0) {
+          window.alert('已恢复数据，但该备份包生成时记录有 ' + restoreRes.missingFiles + ' 个缺失附件，部分旧题图片可能无法显示。');
+        }
         location.reload();
         return;
       }
@@ -6040,6 +6150,17 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
   const RELEASE_HISTORY = [
     {
+      version: '1.3.4',
+      date: '2026-12-16',
+      headline: '全工作台公式排版统一、跨版公告聚合与数据可靠性修复',
+      highlights: [
+        '错题本列表直接渲染行内 KaTeX 公式并支持搜索关键词与公式同步高亮，长题干自动避开定界符截断；模拟考场、拍照批改与打印复盘表统一启用重型大公式居中展示。',
+        '更新公告弹窗支持跨版本聚合：连发多版或跨多版升级时，自动汇总展示上次已读版本之后的全部版本更新内容。',
+        '修复错题组卷 subj 未初始化崩溃与 20 题静默截断，修复损坏索引下清理误删附件风险与嵌套原卷引用漏扫，导出/恢复备份缺失附件时明确提醒。',
+        '修复停止服务未等保存落盘、取消考试草稿删掉另一标签页新草稿（补 baseVersion 校验）、扫描版 PDF 切图失败丢失框选入口、主题快切竞态及非 Windows 代码超时进程清理。',
+      ],
+    },
+    {
       version: '1.3.3',
       date: '2026-12-16',
       headline: '错题考卷式排版、大公式居中展示与单题原图裁切',
@@ -6170,20 +6291,44 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     syncPreference();
   }
 
-  function openWhatsNewDialog(ver = '') {
-    const entry = findReleaseEntry(ver || currentAppVersion());
-    whatsNewOpenVersion = entry.version;
-    if ($('whatsNewTitle')) $('whatsNewTitle').textContent = 'v' + entry.version + ' 更新公告';
+  function openWhatsNewDialog(ver = '', sinceVer = '') {
+    const targetEntry = findReleaseEntry(ver || currentAppVersion());
+    const cleanSince = String(sinceVer || '').replace(/^v/i, '').trim();
+    const entries = (cleanSince && compareSemver(targetEntry.version, cleanSince) > 0)
+      ? RELEASE_HISTORY.filter(item =>
+          compareSemver(item.version, cleanSince) > 0 && compareSemver(item.version, targetEntry.version) <= 0
+        )
+      : [targetEntry];
+    const shown = entries.length ? entries : [targetEntry];
+    const primary = shown[0];
+    whatsNewOpenVersion = targetEntry.version;
+    if ($('whatsNewTitle')) {
+      $('whatsNewTitle').textContent = shown.length > 1
+        ? '已升级至 v' + targetEntry.version + '（含 ' + shown.length + ' 个版本更新）'
+        : 'v' + primary.version + ' 更新公告';
+    }
     if ($('whatsNewBody')) {
-      $('whatsNewBody').innerHTML =
+      const renderList = items => '<ul class="whatsnew-list">' + items.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>';
+      const headHtml =
         '<div class="whatsnew-hero">' +
           '<div class="whatsnew-hero-meta">' +
-            '<span class="release-ver">v' + esc(entry.version) + '</span>' +
-            '<span class="release-date">' + esc(entry.date) + '</span>' +
+            '<span class="release-ver">v' + esc(primary.version) + '</span>' +
+            '<span class="release-date">' + esc(primary.date) + '</span>' +
           '</div>' +
-          '<p class="whatsnew-hero-title">' + esc(entry.headline) + '</p>' +
+          '<p class="whatsnew-hero-title">' + esc(primary.headline) + '</p>' +
         '</div>' +
-        '<ul class="whatsnew-list">' + entry.highlights.map(h => '<li>' + esc(h) + '</li>').join('') + '</ul>';
+        renderList(primary.highlights);
+      const restHtml = shown.slice(1).map(item =>
+        '<section class="whatsnew-prev-block">' +
+          '<div class="whatsnew-prev-head">' +
+            '<span class="release-ver">v' + esc(item.version) + '</span>' +
+            '<span class="release-date">' + esc(item.date) + '</span>' +
+          '</div>' +
+          '<p class="whatsnew-prev-title">' + esc(item.headline) + '</p>' +
+          renderList(item.highlights) +
+        '</section>'
+      ).join('');
+      $('whatsNewBody').innerHTML = headHtml + restHtml;
     }
     const dlg = $('whatsNewDialog');
     if (!dlg) return;
@@ -6200,7 +6345,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const currentVer = currentAppVersion();
     const seen = String(preferences.lastSeenVersion || '').replace(/^v/i, '').trim();
     if (seen !== currentVer) {
-      openWhatsNewDialog(currentVer);
+      openWhatsNewDialog(currentVer, seen);
     }
   }
 
@@ -6414,7 +6559,18 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     if (!online) { showToast('本地服务未连接。'); return; }
     if (!window.confirm('确定保存当前进度并停止后台本地服务吗？之后需重新运行「启动学习看板.bat」。')) return;
     try {
-      hideOrFlush();
+      await saveReviewDraft(true);
+      if (exam.arena && !exam.arena.submitted && exam.arena.timerRunning) {
+        stopClock(exam.arena);
+        scheduleDraft(exam.arena);
+      }
+      if (dirty && !conflict && !confirming) await flushPlanner();
+      await flushDrafts();
+    } catch (e) {
+      showToast('停止前保存失败，已取消停止服务：' + e.message);
+      return;
+    }
+    try {
       await api('/api/shutdown', { body: {} });
       online = false;
       $('srvText').textContent = '本地服务已停止（可关闭页面）';
@@ -6720,6 +6876,22 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
           const active = exam.mistakes.find(x => x.id === exam.review.id);
           if (active) updateReviewInPlace(active);
         }
+        if (typeof exam !== 'undefined' && exam.mode === 'arena' && exam.arena) {
+          if (exam.arena.submitted) {
+            exam.arena.gradingRendered = null;
+            renderArena(true);
+          } else if ($('arenaQuestions')) {
+            for (const block of $('arenaQuestions').querySelectorAll('[data-arena-question]')) {
+              const qId = block.dataset.arenaQuestion;
+              const q = exam.arena.paper.questions.find(x => x.id === qId);
+              const promptEl = block.querySelector('.q-prompt');
+              if (q && promptEl) {
+                const code = isCode(q, exam.arena.paper);
+                promptEl.innerHTML = renderFormatted(q.prompt, code ? 'explicit' : true, { promoteHeavyMath: !code });
+              }
+            }
+          }
+        }
       }
     };
     document.head.appendChild(kLink);
@@ -6733,23 +6905,28 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     return false;
   }
 
-  function renderFormatted(value, mathMode = true, { promoteHeavyMath = false } = {}) {
+  function renderFormatted(value, mathMode = true, { promoteHeavyMath = false, inlineOnly = false, highlightTokens = null } = {}) {
     const source = String(value ?? '');
+    const hlTokens = Array.isArray(highlightTokens) && highlightTokens.length
+      ? highlightTokens.filter(Boolean)
+      : null;
     const formulas = mathMode === 'explicit'
       ? /(?<!\\)(?:\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\))/g
       : /(?<!\\)(?:\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)|\$\$([\s\S]*?)(?<!\\)\$\$|\$(?!\$|\s)((?:\\[^\r\n]|[^\\$\r\n])+?)(?<!\s)\$)/g;
     const bareTex = /\\(?:d?frac|tfrac|sqrt|i?int|lim|sum|prod|sin|cos|tan|ln|log|exp|sim|approx|equiv|le|ge|neq|to|infty|partial|cdot|times|text|mathrm|mathbf|left)(?![A-Za-z])(?:\{[^{}\r\n]+\}|[a-zA-Z0-9_{}^()\[\].,+\-*/=<>|:\s\\])*(?:\{[^{}\r\n]+\}|[a-zA-Z0-9_{}()\]])?/g;
     const code = /(\x60\x60\x60[^\r\n\x60]*\r?\n([\s\S]*?)\x60\x60\x60|\x60([^\r\n\x60]+)\x60)/g;
-    const formatEscapedPlain = raw => esc(raw)
+    const formatEscapedPlain = raw => (hlTokens ? highlightSearchText(raw, hlTokens) : esc(raw))
       .replace(/\*\*([^*\r\n]{1,120}?)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|\n)- ([^\r\n]+)/g, '$1• $2');
     const renderTex = (tex, displayMode, fallback) => {
+      const useDisplay = !inlineOnly && displayMode;
+      const mathHit = Boolean(hlTokens && hlTokens.some(t => String(fallback || tex).toLowerCase().includes(t.toLowerCase())));
       try {
         const rendered = window.katex.renderToString(tex.trim(),
-          { output: katexHtmlReady ? 'html' : 'mathml', displayMode, trust: false, strict: 'ignore', maxExpand: 256, maxSize: 20 });
-        if (!displayMode) return '<span class="math-inline">' + rendered + '</span>';
+          { output: katexHtmlReady ? 'html' : 'mathml', displayMode: useDisplay, trust: false, strict: 'ignore', maxExpand: 256, maxSize: 20 });
+        if (!useDisplay) return '<span class="math-inline' + (mathHit ? ' search-hit-math' : '') + '">' + rendered + '</span>';
         return katexHtmlReady ? rendered : '<span class="math-display">' + rendered + '</span>';
-      } catch { return esc(fallback); }
+      } catch { return hlTokens ? highlightSearchText(fallback, hlTokens) : esc(fallback); }
     };
     const renderPlainGap = gap => {
       if (!gap) return '';
@@ -6761,6 +6938,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       }
       return out + formatEscapedPlain(gap.slice(last));
     };
+    const doPromote = promoteHeavyMath && !inlineOnly;
     const plain = text => {
       if (!mathMode || !window.katex) return formatEscapedPlain(text);
       const tokens = [];
@@ -6769,12 +6947,12 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
         const rawGap = text.slice(index, match.index);
         const tex = match[1] ?? match[2] ?? match[3] ?? match[4];
         const explicitDisplay = match[1] !== undefined || match[3] !== undefined;
-        const promoted = promoteHeavyMath && !explicitDisplay && isHeavyPromptMath(tex);
-        tokens.push({ gap: rawGap, tex, raw: match[0], display: explicitDisplay || promoted, promoted });
+        const promoted = doPromote && !explicitDisplay && isHeavyPromptMath(tex);
+        tokens.push({ gap: rawGap, tex, raw: match[0], display: inlineOnly ? false : (explicitDisplay || promoted), promoted });
         index = match.index + match[0].length;
       }
       const tailGap = text.slice(index);
-      if (!promoteHeavyMath) {
+      if (!doPromote) {
         let html = '';
         for (const tk of tokens) {
           let gapHtml = renderPlainGap(tk.gap);
@@ -6811,15 +6989,35 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     };
     let html = '', offset = 0;
     for (const match of source.matchAll(code)) {
+      const codeBody = match[2] === undefined ? match[3] : (inlineOnly ? match[2].replace(/\s+/g, ' ').trim() : match[2]);
+      const escapedCode = hlTokens ? highlightSearchText(codeBody, hlTokens) : esc(codeBody);
       html += plain(source.slice(offset, match.index)) +
-        (match[2] === undefined ? '<code>' + esc(match[3]) + '</code>' : '<pre><code>' + esc(match[2]) + '</code></pre>');
+        (match[2] === undefined || inlineOnly ? '<code>' + escapedCode + '</code>' : '<pre><code>' + escapedCode + '</code></pre>');
       offset = match.index + match[0].length;
     }
     return html + plain(source.slice(offset));
   }
 
+  function truncatePreviewMathText(text, maxLen = 160) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (clean.length <= maxLen) return clean;
+    const spanRe = /(?<!\\)(?:\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?(?<!\\)\$\$|\$(?!\$|\s)(?:\\[^\r\n]|[^\\$\r\n])+?(?<!\s)\$|\x60[^\x60\r\n]+\x60)/g;
+    let cut = maxLen;
+    for (const m of clean.matchAll(spanRe)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (start < maxLen && end > maxLen) {
+        cut = end <= maxLen + 90 ? end : start;
+        break;
+      }
+    }
+    const prefix = clean.slice(0, cut).trimEnd();
+    return (prefix || clean.slice(0, maxLen).trimEnd()) + '…';
+  }
+
   if (typeof ResizeObserver !== 'undefined') {
     const syncInlineOverflow = container => {
+      if (container.closest('.mistake-preview')) return;
       const limit = container.clientWidth - 4;
       if (limit <= 0) return;
       for (const formula of container.querySelectorAll('.math-inline')) {
@@ -9078,18 +9276,28 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       throw new Error('请等正在处理的照片或提交完成后再取消。');
     }
     if (!window.confirm('确定取消本次考试并清空当前草稿吗？（不会计入成绩、历史或错题）')) return;
-    if (isActive) {
-      stopClock(exam.arena);
-      if (mobileSession?.mode === 'arena') endMobileUpload();
-    }
     const queued = draftQueues.get(paperId);
     if (queued) {
       clearTimeout(queued.timer);
       draftQueues.delete(paperId);
       if (queued.saving) await queued.saving.catch(() => {});
     }
+    const baseVer = Number(isActive ? exam.arena.serverDraftVersion : exam.drafts[paperId]?.updatedAt) || 0;
     if (online && !paperId.startsWith('local_')) {
-      await api('/api/drafts/' + encodeURIComponent(paperId), { method: 'DELETE' });
+      const delUrl = '/api/drafts/' + encodeURIComponent(paperId) + (baseVer > 0 ? '?baseVersion=' + baseVer : '');
+      try {
+        await api(delUrl, { method: 'DELETE' });
+      } catch (error) {
+        if (error.status === 409) {
+          await refreshLibrary().catch(() => {});
+          renderExam();
+        }
+        throw error;
+      }
+    }
+    if (isActive) {
+      stopClock(exam.arena);
+      if (mobileSession?.mode === 'arena') endMobileUpload();
     }
     delete exam.drafts[paperId];
     if (isActive) {
@@ -9422,10 +9630,11 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
   function sourceForQuestion(question, index, paper) {
     const title = '第 ' + sourceNumber(question, index) + ' 题';
+    const code = isCode(question, paper);
     const pdfBtn = question.sourcePage && paper.sourceType === 'pdf' && paperUrl(paper.fileUrl)
       ? '<button class="btn" type="button" data-jump-pdf="' + Number(question.sourcePage) + '">左侧定位第 ' + Number(question.sourcePage) + ' 页</button> '
       : '';
-    return '<div class="q-prompt">' + renderFormatted(question.prompt, isCode(question, paper) ? 'explicit' : true) + '</div>' +
+    return '<div class="q-prompt">' + renderFormatted(question.prompt, code ? 'explicit' : true, { promoteHeavyMath: !code }) + '</div>' +
       (question.sourcePage ? pdfBtn + paperLink(paper.fileUrl, question.sourcePage, title + ' · 新窗第 ' + question.sourcePage + ' 页')
         : (placeholder(question.prompt) ? paperLink(paper.fileUrl, null, '查看原卷') : '')) +
       (question.refImages?.length ? '<div class="img-strip">' + photoStrip(question.refImages, title + '原题') + '</div>' : '');
@@ -10570,7 +10779,10 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     }
     const qCode = ev.number ? 'Q' + ev.number : '原题';
     const qMeta = [item.lostScore ? '扣 ' + item.lostScore + ' 分' : '', item.topic || ''].filter(Boolean).join(' · ');
-    return '<div class="review-q-heading">' + esc(qCode + (qMeta ? '（' + qMeta + '）' : '')) + '</div>' +
+    return '<div class="review-q-head-row">' +
+      '<div class="review-q-heading">' + esc(qCode + (qMeta ? '（' + qMeta + '）' : '')) + '</div>' +
+      (canPdfCrop && !validRefs.length ? '<button class="btn review-crop-fallback-btn" type="button" data-open-pdf-crop hidden>从原卷框选本题</button>' : '') +
+      '</div>' +
       (mediaParts.length ? '<div class="review-media-gallery">' + mediaParts.join('') + '</div>' : '') +
       (ev.prompt ? '<div class="reading review-prompt-text">' +
         renderFormatted(ev.prompt, ev.code ? 'explicit' : true, { promoteHeavyMath: !ev.code }) + '</div>' : '') +
@@ -10648,11 +10860,13 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const rawPrompt = String(ev.prompt || '').replace(/\s+/g, ' ').trim();
     const corpus = tokens.length ? mistakeSearchCorpus(item, ev) : null;
     const hidHit = corpus ? hiddenMatchSnippet(corpus, tokens) : null;
+    const mathMode = ev.code ? 'explicit' : true;
     let previewHtml = '';
     if (hidHit && !tokens.some(t => rawPrompt.toLowerCase().includes(t))) {
-      previewHtml = '<div class="mistake-preview">命中' + esc(hidHit.label) + '：' + highlightSearchText(hidHit.snippet, tokens) + '</div>';
+      previewHtml = '<div class="mistake-preview">命中' + esc(hidHit.label) + '：' + renderFormatted(hidHit.snippet, mathMode, { inlineOnly: true, highlightTokens: tokens }) + '</div>';
     } else if (rawPrompt) {
-      previewHtml = '<div class="mistake-preview">' + highlightSearchText(rawPrompt.slice(0, 140), tokens) + '</div>';
+      const previewText = truncatePreviewMathText(rawPrompt, 160);
+      previewHtml = '<div class="mistake-preview">' + renderFormatted(previewText, mathMode, { inlineOnly: true, highlightTokens: tokens }) + '</div>';
     } else if (ev.refImages.length) {
       previewHtml = '<div class="mistake-preview">[含 ' + ev.refImages.length + ' 张原题图片]</div>';
     }
@@ -11457,7 +11671,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     const allRows = filteredMistakeRows();
     const rows = exam.selectedMistakes.size ? allRows.filter(r => exam.selectedMistakes.has(r.id)) : allRows;
     if (!rows.length) { showToast('当前筛选没有错题。'); return; }
-    const ids = rows.slice(0, 20).map(r => r.id);
+    const ids = rows.slice(0, 60).map(r => r.id);
     const subj = $('mistakeCourseFilter').value || rows[0].subject;
     const res = await api('/api/papers/from-mistakes', {
       body: {
@@ -11469,7 +11683,9 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     });
     upsertPaper(res.paper);
     renderExam();
-    showToast('已生成错题重练卷（' + ids.length + ' 题）。');
+    showToast(rows.length > 60
+      ? '单卷最多包含 60 题，已按当前顺序选取前 60 道生成错题重练卷（共 ' + rows.length + ' 道）。'
+      : '已生成错题重练卷（' + ids.length + ' 题）。');
     startPreview(res.paper, false);
   }
 
@@ -11651,7 +11867,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
           const ansHtml = ansChunks.join('');
           if (st.mode === 'practice' && ansHtml) appendix.push('<div class="print-q"><div><strong>第 ' + esc(qHead) + '</strong> <span class="field-note">(' + esc(subj) + ')</span></div>' + ansHtml + '</div>');
           return '<div class="print-q"><div><strong>' + esc(qHead) + '</strong>' + (metaTags ? ' <span class="field-note">(' + esc(metaTags) + ')</span>' : '') + '</div>' +
-            (ev.prompt ? '<div class="reading" style="margin-top:6px">' + renderFormatted(ev.prompt, ev.code ? 'explicit' : true) + '</div>' : (!ev.refImages.length ? '<p class="field-note">（本题无文字题干）</p>' : '')) +
+            (ev.prompt ? '<div class="reading print-prompt-text" style="margin-top:6px">' + renderFormatted(ev.prompt, ev.code ? 'explicit' : true, { promoteHeavyMath: !ev.code }) + '</div>' : (!ev.refImages.length ? '<p class="field-note">（本题无文字题干）</p>' : '')) +
             (st.includeRefImages && ev.refImages.length ? '<div class="img-strip">' + ev.refImages.filter(imageUrl).map(u => '<img src="' + esc(u) + '" />').join('') + '</div>' : '') +
             (st.mode === 'review' ? ansHtml : '') +
             '</div>';
@@ -12584,6 +12800,8 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       fig.hidden = true;
       const gallery = fig.closest('.review-media-gallery');
       if (gallery && !gallery.querySelector('.review-q-figure:not([hidden])')) gallery.hidden = true;
+      const fb = fig.closest('.review-question-card')?.querySelector('.review-crop-fallback-btn');
+      if (fb) fb.hidden = false;
     }
   }, true);
   $('pdfCropImg')?.addEventListener('load', () => {
@@ -12618,7 +12836,8 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   $('pdfCropCanvasWrap')?.addEventListener('pointerdown', event => {
     if (!pdfCropState || event.button !== 0) return;
     const wrap = $('pdfCropCanvasWrap');
-    const r = wrap.getBoundingClientRect();
+    const targetEl = $('pdfCropImg')?.naturalWidth ? $('pdfCropImg') : wrap;
+    const r = targetEl.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const x = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
     const y = Math.max(0, Math.min(1, (event.clientY - r.top) / r.height));
@@ -12632,7 +12851,8 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   $('pdfCropCanvasWrap')?.addEventListener('pointermove', event => {
     if (!pdfCropState?.dragging) return;
     const wrap = $('pdfCropCanvasWrap');
-    const r = wrap.getBoundingClientRect();
+    const targetEl = $('pdfCropImg')?.naturalWidth ? $('pdfCropImg') : wrap;
+    const r = targetEl.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const curX = Math.max(0, Math.min(1, (event.clientX - r.left) / r.width));
     const curY = Math.max(0, Math.min(1, (event.clientY - r.top) / r.height));
@@ -13226,6 +13446,9 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     }
 
     const evidence = snap.evidence || snap;
+    const snapCourseKind = kindFor(snap.subject, evidence.termId);
+    const snapIsCode = snapCourseKind === 'python' || snapCourseKind === 'c';
+    const snapMathMode = snapIsCode ? 'explicit' : true;
     $('snapResultsList').innerHTML = visibleItems.map(it => {
       const res = snap.results[it.qId];
       const key = snapItemStateKey(it);
@@ -13245,12 +13468,12 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
       const bodyHtml = res
         ? (res.status === 'correct'
-          ? '<div class="reading">' + renderFormatted(res.feedback || '步骤与结论正确。', true) + '</div>' +
-            (res.promptSummary ? detailsMarkup('prompt') + '<summary class="field-note">查看识别题干与作答页（第 ' + esc(ansPages.join('、') || '?') + ' 页）</summary><div class="reading" style="margin-top:4px">' + renderFormatted(res.promptSummary, true) + '</div></details>' : '')
-          : (res.promptSummary ? '<div class="snap-section-label">识别题干</div><div class="reading">' + renderFormatted(res.promptSummary, true) + '</div>' : '') +
-            (res.errorStep ? '<div class="snap-error-step"><strong>定位出错/漏洞步骤：</strong>' + renderFormatted(res.errorStep, true) + '</div>' : '') +
-            (res.feedback ? '<div class="snap-section-label">批改建议</div><div class="reading">' + renderFormatted(res.feedback, true) + '</div>' : '') +
-            (res.standardSolution ? detailsMarkup('solution') + '<summary class="snap-section-label" style="display:list-item">标准证明 / 解答</summary><div class="reading" style="margin-top:4px">' + renderFormatted(res.standardSolution, true) + '</div></details>' : ''))
+          ? '<div class="reading">' + renderFormatted(res.feedback || '步骤与结论正确。', snapMathMode) + '</div>' +
+            (res.promptSummary ? detailsMarkup('prompt') + '<summary class="field-note">查看识别题干与作答页（第 ' + esc(ansPages.join('、') || '?') + ' 页）</summary><div class="reading snap-prompt-text" style="margin-top:4px">' + renderFormatted(res.promptSummary, snapMathMode, { promoteHeavyMath: !snapIsCode }) + '</div></details>' : '')
+          : (res.promptSummary ? '<div class="snap-section-label">识别题干</div><div class="reading snap-prompt-text">' + renderFormatted(res.promptSummary, snapMathMode, { promoteHeavyMath: !snapIsCode }) + '</div>' : '') +
+            (res.errorStep ? '<div class="snap-error-step"><strong>定位出错/漏洞步骤：</strong>' + renderFormatted(res.errorStep, snapMathMode) + '</div>' : '') +
+            (res.feedback ? '<div class="snap-section-label">批改建议</div><div class="reading">' + renderFormatted(res.feedback, snapMathMode) + '</div>' : '') +
+            (res.standardSolution ? detailsMarkup('solution') + '<summary class="snap-section-label" style="display:list-item">标准证明 / 解答</summary><div class="reading" style="margin-top:4px">' + renderFormatted(res.standardSolution, snapMathMode) + '</div></details>' : ''))
         : key === 'failed'
         ? '<p class="field-note danger-text">' + esc(batch?.error || '本批次请求失败，可点击上方「补跑失败批次」继续完成。') + '</p>'
         : '<p class="field-note">' + (key === 'running' ? 'AI 正在结合对应页码批改本题…' : (it.brief ? '待批改：' + esc(it.brief) : '排队等待批改…')) + '</p>';
