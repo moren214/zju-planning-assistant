@@ -470,9 +470,44 @@
 
     .week-item-left {
       display: flex;
-      align-items: center;
-      gap: 7px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
       min-width: 0;
+      width: 100%;
+    }
+
+    .week-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .week-range {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 400;
+      color: var(--text-3);
+      letter-spacing: 0.01em;
+      line-height: 1.25;
+    }
+
+    .week-item.active .week-range {
+      color: var(--text-2);
+    }
+
+    .week-now {
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 999px;
+      color: var(--calc);
+      background: color-mix(in srgb, var(--calc) 12%, transparent);
+      flex-shrink: 0;
     }
 
     .week-dot {
@@ -1645,6 +1680,57 @@
     .quick-task input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--calc); cursor: pointer; }
     .week-detail { padding: 10px 16px; border-top: 1px solid var(--border); }
     .week-view-tabs .seg-btn { font-size: 13px; padding: 5px 12px; display: inline-flex; align-items: center; gap: 5px; }
+    .daily-week-strip {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 6px;
+      padding: 12px 18px 2px;
+    }
+    .daily-day-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      border-radius: 9px;
+      padding: 7px 6px;
+      display: grid;
+      gap: 2px;
+      justify-items: center;
+      cursor: pointer;
+      font-family: var(--font);
+      transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+    }
+    .daily-day-btn:hover { border-color: var(--control-border-hover); color: var(--text); }
+    .daily-day-btn.is-today { border-color: var(--calc); }
+    .daily-day-btn.active {
+      background: var(--calc-soft);
+      border-color: var(--calc);
+      color: var(--calc);
+      font-weight: 650;
+    }
+    .daily-day-dow { font-size: 11.5px; line-height: 1.2; opacity: 0.85; }
+    .daily-day-num { font-family: var(--mono); font-size: 12.5px; line-height: 1.25; }
+    .daily-day-meta { font-size: 10.5px; line-height: 1.2; color: var(--text-3); min-height: 13px; }
+    .daily-day-btn.active .daily-day-meta { color: var(--calc); }
+    .daily-overdue-tag {
+      display: inline-block;
+      margin-right: 6px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      vertical-align: middle;
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .daily-pool-row { padding: 8px 10px; gap: 12px; }
+    .daily-pool-row .row-title, .daily-pool-row .row-sub { display: block; }
+    .daily-pool-row .row-sub { margin-top: 3px; }
+    .daily-pool-row .btn { padding: 4px 10px; font-size: 12.5px; flex-shrink: 0; }
+    #dailyPickPool > summary { list-style: none; }
+    @media (max-width: 640px) {
+      .daily-week-strip { grid-template-columns: repeat(7, minmax(46px, 1fr)); overflow-x: auto; padding-inline: 12px; }
+      .daily-day-btn { padding: 6px 4px; }
+    }
     .tab-count { font-family: var(--mono); font-size: 11px; color: var(--text-3); font-weight: 600; }
     .seg-btn.active .tab-count { color: var(--text-2); }
     .tab-alert-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex: none; }
@@ -2623,6 +2709,9 @@
       padding: 4px 8px;
       font-size: 12px;
     }
+    html[data-layout="compact"] .week-range {
+      font-size: 10px;
+    }
     html[data-layout="compact"] .main {
       padding: 18px 24px 32px;
       max-width: 1280px;
@@ -3257,6 +3346,7 @@
         <div class="canvas-head">
           <div class="seg-group week-view-tabs" role="tablist" aria-label="计划视图">
             <button type="button" class="seg-btn active" role="tab" id="weekTasksTab" data-week-view="tasks" aria-selected="true"><span id="weekHeading">本周任务</span><span id="weekProgressText" class="tab-count"></span></button>
+            <button type="button" class="seg-btn" role="tab" id="weekDailyTab" data-week-view="daily" aria-selected="false"><span>每日计划</span><span id="dailyTabCount" class="tab-count"></span></button>
             <button type="button" class="seg-btn" role="tab" id="weekGoalsTab" data-week-view="goals" aria-selected="false"><span>长期目标</span><span id="goalsTabCount" class="tab-count"></span><span id="goalsTabDot" class="tab-alert-dot" hidden title="有目标存在截止冲突或已到回顾日"></span></button>
           </div>
           <div id="weekFilterBar" class="seg-group" aria-label="筛选任务"></div>
@@ -3283,6 +3373,25 @@
           <details class="week-detail" id="weekWeakDetails">
             <summary>本周薄弱点自动汇总</summary>
             <div id="weekWeakSummary" class="field-note" style="margin-top:8px"></div>
+          </details>
+        </div>
+        <div id="weekDailyPane" hidden>
+          <div class="daily-week-strip" id="dailyWeekStrip" role="tablist" aria-label="本周七天"></div>
+          <form id="dailyQuickTask" class="quick-task">
+            <label class="sr-only" for="dailyQuickTitle">当日任务标题</label>
+            <input id="dailyQuickTitle" maxlength="200" placeholder="添加到今天（可输入 #课程名，按 Enter 保存）" required />
+            <select id="dailyQuickSubject" aria-label="课程"></select>
+            <select id="dailyQuickPriority" aria-label="任务标签" title="为任务选择标签：紧急（红）/ 重要（黄）">
+              <option value="normal">无标签</option>
+              <option value="urgent">紧急</option>
+              <option value="important">重要</option>
+            </select>
+            <button class="btn btn-primary" type="submit">添加</button>
+          </form>
+          <div id="dailyTasksList" class="row-list"></div>
+          <details class="week-detail" id="dailyPickPool">
+            <summary id="dailyPickPoolSummary">从本周挑选加入今天</summary>
+            <div id="dailyPickPoolList" class="row-list" style="margin-top:6px"></div>
           </details>
         </div>
         <div id="weekGoalsPane" hidden>
@@ -3837,7 +3946,7 @@
 <dialog class="modal" id="updateDialog">
   <div class="dialog-head"><h2>版本与更新</h2><button data-close-dialog class="btn" type="button">关闭</button></div>
   <div style="display:grid;gap:12px">
-    <p class="field-note" id="updateCurrentInfo">当前版本：v1.3.4</p>
+    <p class="field-note" id="updateCurrentInfo">当前版本：v1.4.0</p>
     <div class="action-group">
       <button class="btn btn-primary" id="checkUpdateBtn" type="button">检查 GitHub 新版本</button>
       <label class="btn" id="updateZipLabel" for="updateZipFile">选择新版 .zip 一键更新</label>
@@ -5140,9 +5249,21 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   function renderSidebar() {
     refreshOptions('termSelect', optionsFor(data.terms.map(term => [term.id, term.name])), activeTerm().id);
     const chosen = selectedWeek().id;
-    $('sidebarWeeks').innerHTML = weeksFor().map(week => '<button data-week="' + esc(week.id) + '" type="button" class="week-item' +
-      (week.id === chosen ? ' active' : '') + '"><span class="week-item-left"><span class="week-short">' +
-      esc(week.id + ' · ' + week.short.replace(/^W\d+\s*·\s*/, '')) + '</span></span></button>').join('');
+    const today = dateText();
+    $('sidebarWeeks').innerHTML = weeksFor().map(week => {
+      const shortLabel = week.short.replace(/^W\d+\s*·\s*/, '');
+      const rangeLabel = week.start.slice(5).replace('-', '.') + '–' + week.end.slice(5).replace('-', '.');
+      const showRange = !shortLabel.includes('至');
+      const isCurrent = week.start <= today && week.end >= today;
+      return '<button data-week="' + esc(week.id) + '" type="button" class="week-item' +
+        (week.id === chosen ? ' active' : '') + (isCurrent ? ' is-current' : '') +
+        '"><span class="week-item-left"><span class="week-title-row"><span class="week-short">' +
+        esc(week.id + ' · ' + shortLabel) + '</span>' +
+        (isCurrent ? '<span class="week-now">本周</span>' : '') +
+        '</span>' +
+        (showRange ? '<span class="week-range">' + esc(rangeLabel) + '</span>' : '') +
+        '</span></button>';
+    }).join('');
   }
 
   const PRIORITY_META = {
@@ -5400,6 +5521,148 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
   let weekFilter = '';
   let weekView = 'tasks';
+  let dailyDate = '';
+  const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  function daysInWeek(week) {
+    const out = [];
+    for (let d = week.start; d <= week.end; d = shiftDate(d, 1)) {
+      out.push(d);
+      if (out.length >= 14) break;
+    }
+    return out;
+  }
+
+  function resolveDailyDate(week, today) {
+    if (dailyDate && dailyDate >= week.start && dailyDate <= week.end) return dailyDate;
+    if (today >= week.start && today <= week.end) return today;
+    return week.start;
+  }
+
+  function dailyOverdueDays(task, today) {
+    const pastDates = [task.plannedDate, task.dueDate].filter(d => d && d < today).sort();
+    if (!pastDates.length) return 0;
+    return Math.max(1, Math.round((Date.parse(today) - Date.parse(pastDates[0])) / DAY));
+  }
+
+  function tasksForDailyDate(tasks, selDay, today) {
+    const active = [];
+    const done = [];
+    const overdueSet = new Set();
+    const isToday = selDay === today;
+    for (const task of tasks) {
+      if (task.unscheduled) continue;
+      const matchesDay = task.plannedDate === selDay || task.dueDate === selDay;
+      if (task.done) {
+        if (matchesDay) done.push(task);
+        continue;
+      }
+      const isOverdue = isToday && ((task.plannedDate && task.plannedDate < today) || (task.dueDate && task.dueDate < today));
+      if (matchesDay || isOverdue) {
+        active.push(task);
+        if (isOverdue) overdueSet.add(task.id);
+      }
+    }
+    active.sort((a, b) => {
+      const ao = overdueSet.has(a.id) ? 0 : 1;
+      const bo = overdueSet.has(b.id) ? 0 : 1;
+      if (ao !== bo) return ao - bo;
+      return compareTasks(a, b);
+    });
+    done.sort(compareTasks);
+    return { active, done, overdueSet };
+  }
+
+  function dailyTaskRow(task, selDay, today, isOverdue) {
+    const goal = data.goals.find(item => item.id === task.goalId);
+    const overDays = isOverdue ? dailyOverdueDays(task, today) : 0;
+    const details = [
+      subjectLabel(task.subject, termOf(task)),
+      goal ? '目标 ' + goal.title : '',
+      task.dueDate ? '截止 ' + task.dueDate.slice(5) : '',
+      isOverdue && task.plannedDate && task.plannedDate < today ? '原计划 ' + task.plannedDate.slice(5) : '',
+      task.cancelled ? '已结束' : '',
+      task.note,
+    ].filter(Boolean).join(' · ');
+    const pMeta = PRIORITY_META[normalizePriority(task.priority)];
+    const pri = pMeta.cls ? '<span class="pri-tag ' + pMeta.cls + '">' + pMeta.label + '</span>' : '';
+    const overdueTag = isOverdue ? '<span class="daily-overdue-tag">逾期 ' + overDays + ' 天</span>' : '';
+    const postponeLabel = selDay === today ? '顺延明天' : '顺延次日';
+    return '<div class="task-row' + (task.done ? ' done' : '') + '" data-task="' + esc(task.id) + '">' +
+      '<label class="row-left"><input class="row-check" type="checkbox" data-task-done="' + esc(task.id) + '"' +
+      (task.done ? ' checked' : '') + ' /><span class="dot ' + subjectDotClass(task.subject) + '" style="margin-top:6px"></span>' +
+      '<span class="row-text"><span class="row-title">' + overdueTag + pri + esc(task.title) +
+      '</span><span class="row-sub">' + esc(details) + '</span></span></label>' +
+      '<div class="action-group">' +
+      (taskHasPractice(task) ? '<button class="btn" type="button" data-task-open="' + esc(task.id) + '">' + esc(taskPracticeLabel(task)) + '</button>' : '') +
+      (!task.done ? '<button class="mini-act" type="button" data-daily-postpone="' + esc(task.id) + '">' + postponeLabel + '</button>' +
+        (task.plannedDate ? '<button class="mini-act" type="button" data-daily-unpin="' + esc(task.id) + '">放回本周</button>' : '') : '') +
+      '<details class="task-menu"><summary class="mini-act" aria-label="任务操作">···</summary><div class="action-group">' +
+      (!task.done ? '<button class="mini-act" data-task-reschedule="' + esc(task.id) + '" type="button">改期</button>' +
+        '<button class="mini-act" data-task-close="' + esc(task.id) + '" type="button">结束任务</button>' : '') +
+      '<button class="mini-act" data-task-edit="' + esc(task.id) + '" type="button">编辑</button>' +
+      '<button class="mini-act del" data-task-remove="' + esc(task.id) + '" type="button">删除</button></div></details></div></div>';
+  }
+
+  function renderDailyPane(tasks, week, today) {
+    const selDay = resolveDailyDate(week, today);
+    dailyDate = selDay;
+    const isSelToday = selDay === today;
+    const selectableCourses = taskCourses();
+    refreshOptions('dailyQuickSubject', selectableCourses.length
+      ? courseOptions('未分科', selectableCourses)
+      : optionsFor([['', '未分科（先添课）'], ['__ADD_COURSE__', '+ 去「GPA 与课程」添课…']]));
+    const todayInfo = tasksForDailyDate(tasks, today, today);
+    if ($('dailyTabCount')) $('dailyTabCount').textContent = todayInfo.active.length ? String(todayInfo.active.length) : '';
+
+    const strip = $('dailyWeekStrip');
+    if (strip) {
+      const days = daysInWeek(week);
+      strip.innerHTML = days.map(d => {
+        const dow = WEEKDAY_LABELS[new Date(d + 'T00:00:00Z').getUTCDay()];
+        const cnt = tasksForDailyDate(tasks, d, today).active.length;
+        const active = d === selDay;
+        const isToday = d === today;
+        return '<button type="button" role="tab" class="daily-day-btn' + (active ? ' active' : '') + (isToday ? ' is-today' : '') +
+          '" data-daily-day="' + esc(d) + '" aria-selected="' + active + '">' +
+          '<span class="daily-day-dow">' + esc(isToday ? '今天' : dow) + '</span>' +
+          '<span class="daily-day-num">' + esc(d.slice(5)) + '</span>' +
+          '<span class="daily-day-meta">' + (cnt ? cnt + ' 项' : '') + '</span>' +
+          '</button>';
+      }).join('');
+    }
+    const dayLabel = isSelToday ? '今天' : selDay.slice(5);
+    if ($('dailyQuickTitle')) $('dailyQuickTitle').placeholder = (isSelToday ? '添加到今天' : '添加到 ' + dayLabel) + '（可输入 #课程名，按 Enter 保存）';
+
+    const { active, done, overdueSet } = tasksForDailyDate(tasks, selDay, today);
+    const activeIds = new Set([...active.map(t => t.id), ...done.map(t => t.id)]);
+    $('dailyTasksList').innerHTML = (active.map(task => dailyTaskRow(task, selDay, today, overdueSet.has(task.id))).join('') ||
+      '<p class="quiet-empty">' + (isSelToday ? '今天没有安排待办，可从上方添加或从下方本周任务中挑选。' : dayLabel + ' 暂无安排待办。') + '</p>') +
+      (done.length ? '<details class="week-group-done"><summary>已完成或结束 ' + done.length + ' 项</summary>' +
+        done.map(task => dailyTaskRow(task, selDay, today, false)).join('') + '</details>' : '');
+
+    const pool = tasks.filter(task => !task.done && !task.unscheduled && assignedWeek(task) === week.id && !activeIds.has(task.id))
+      .sort(compareTasks);
+    if ($('dailyPickPoolSummary')) {
+      $('dailyPickPoolSummary').textContent = '从本周挑选加入' + dayLabel + (pool.length ? '（' + pool.length + ' 项可选）' : '');
+    }
+    if ($('dailyPickPoolList')) {
+      const btnLabel = isSelToday ? '加入今天' : '排到 ' + selDay.slice(5);
+      $('dailyPickPoolList').innerHTML = pool.length
+        ? pool.map(task => {
+            const pMeta = PRIORITY_META[normalizePriority(task.priority)];
+            const pri = pMeta.cls ? '<span class="pri-tag ' + pMeta.cls + '">' + pMeta.label + '</span>' : '';
+            const meta = [subjectLabel(task.subject, termOf(task)), task.plannedDate ? '原定 ' + task.plannedDate.slice(5) : '', task.dueDate ? '截止 ' + task.dueDate.slice(5) : ''].filter(Boolean).join(' · ');
+            return '<div class="task-row daily-pool-row">' +
+              '<div class="row-left"><span class="dot ' + subjectDotClass(task.subject) + '" style="margin-top:6px"></span>' +
+              '<div class="row-text"><span class="row-title">' + pri + esc(task.title) + '</span>' +
+              (meta ? '<span class="row-sub">' + esc(meta) + '</span>' : '') + '</div></div>' +
+              '<button class="btn" type="button" data-daily-assign="' + esc(task.id) + '">' + esc(btnLabel) + '</button>' +
+              '</div>';
+          }).join('')
+        : '<p class="quiet-empty">本周其余待办都已排在' + dayLabel + '。</p>';
+    }
+  }
 
   function countdownLabel(targetDate, today) {
     const diff = Math.round((Date.parse(targetDate) - Date.parse(today)) / DAY);
@@ -5494,12 +5757,17 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     $('todayHeading').textContent = weekChoice && week.id !== current ? '预览周计划' : '今天';
     $('backToToday').hidden = !weekChoice || week.id === current;
     const isGoals = weekView === 'goals';
-    $('weekTasksTab').classList.toggle('active', !isGoals);
-    $('weekTasksTab').setAttribute('aria-selected', String(!isGoals));
+    const isDaily = weekView === 'daily';
+    const isTasks = !isGoals && !isDaily;
+    $('weekTasksTab').classList.toggle('active', isTasks);
+    $('weekTasksTab').setAttribute('aria-selected', String(isTasks));
+    $('weekDailyTab').classList.toggle('active', isDaily);
+    $('weekDailyTab').setAttribute('aria-selected', String(isDaily));
     $('weekGoalsTab').classList.toggle('active', isGoals);
     $('weekGoalsTab').setAttribute('aria-selected', String(isGoals));
-    $('weekTasksPane').hidden = isGoals;
-    $('weekFilterBar').hidden = isGoals;
+    $('weekTasksPane').hidden = !isTasks;
+    $('weekFilterBar').hidden = !isTasks;
+    $('weekDailyPane').hidden = !isDaily;
     $('weekGoalsPane').hidden = !isGoals;
     $('addGoalBtn').hidden = !isGoals;
     $('weekHeading').textContent = week.id + (week.id === current ? ' · 本周任务' : ' · 周计划');
@@ -5577,6 +5845,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
     $('weekWeakSummary').innerHTML = weakParts.length
       ? weakParts.join('')
       : '本周暂无模拟考或拍照批改薄弱点记录。完成模考核分、拍照批改记分或录入错题后会自动汇总在这里。';
+    renderDailyPane(tasks, week, day);
     renderPlanning(tasks, day, week.id);
     renderSidebar();
   }
@@ -6150,6 +6419,17 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
 
   const RELEASE_HISTORY = [
     {
+      version: '1.4.0',
+      date: '2026-12-19',
+      headline: '新增轻量化「每日计划」视图与七日排程小条',
+      highlights: [
+        '在「今天与周计划」卡片顶部同排新增「每日计划」标签页（默认打开仍落在「本周任务」），直接复用现有任务库，无需重复录入。',
+        '点开「每日计划」即展开本周 7 天切换小条（周一至周日），高亮今天与当前选中日，并轻标每天待办数量。',
+        '查看「今天」时自动并入逾期未完成任务并附「逾期 N 天」标签；支持当日快速添加（支持 #课程名）、一键「顺延明天」与「放回本周」。',
+        '底部提供可折叠的「从本周挑选加入今天」清单，一键即可把本周待办排入当天。',
+      ],
+    },
+    {
       version: '1.3.4',
       date: '2026-12-16',
       headline: '全工作台公式排版统一、跨版公告聚合与数据可靠性修复',
@@ -6356,7 +6636,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   $('addTerm').addEventListener('click', () => editTerm());
   $('addCourseBtn').addEventListener('click', () => editCourse());
   $('addScore').addEventListener('click', () => editScore());
-  $('backToToday').addEventListener('click', () => { weekChoice = ''; weekView = 'tasks'; renderWeekly(); });
+  $('backToToday').addEventListener('click', () => { weekChoice = ''; dailyDate = ''; weekView = 'tasks'; renderWeekly(); });
   $('themeToggleBtn').addEventListener('click', () => {
     renderAppearanceDialog();
     $('appearanceDialog').showModal();
@@ -6491,6 +6771,38 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       openTab('gpa');
       showToast('点击「添加课程」录入学科后，即可在任务栏分科。');
     }
+  });
+  $('dailyQuickSubject').addEventListener('change', event => {
+    if (event.target.value === '__ADD_COURSE__') {
+      event.target.value = '';
+      openTab('gpa');
+      showToast('点击「添加课程」录入学科后，即可在任务栏分科。');
+    }
+  });
+  $('dailyQuickTask').addEventListener('submit', event => {
+    event.preventDefault();
+    let title = $('dailyQuickTitle').value.trim();
+    if (!title) return;
+    let subject = $('dailyQuickSubject').value;
+    if (subject === '__ADD_COURSE__') subject = '';
+    const priority = $('dailyQuickPriority').value || 'normal';
+    const tagMatch = title.match(/^#(\S+)\s+(.+)$/);
+    if (tagMatch) {
+      const kw = tagMatch[1].toLowerCase();
+      const matched = termCourses().find(c => c.name.toLowerCase().includes(kw) || c.subject.toLowerCase() === kw);
+      if (matched) {
+        subject = matched.subject;
+        title = tagMatch[2].trim();
+      }
+    }
+    const selDay = resolveDailyDate(selectedWeek(), dateText());
+    data.tasks.unshift({ id: uid('t'), title, subject, termId: activeTerm().id,
+      week: weekFor(selDay).id, plannedDate: selDay, priority, done: false, createdAt: Date.now() });
+    $('dailyQuickTitle').value = '';
+    $('dailyQuickPriority').value = 'normal';
+    schedulePlannerSave();
+    renderWeekly();
+    $('dailyQuickTitle').focus();
   });
   $('quickTask').addEventListener('submit', event => {
     event.preventDefault();
@@ -6730,8 +7042,41 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
       renderWeekly();
       return;
     }
-    if (d.week) { weekChoice = d.week; weekFilter = ''; weekView = 'tasks'; openTab('weekly'); return; }
+    if (d.week) { weekChoice = d.week; dailyDate = ''; weekFilter = ''; weekView = 'tasks'; openTab('weekly'); return; }
     if (d.weekView) { weekView = d.weekView; renderWeekly(); return; }
+    if (d.dailyDay) { dailyDate = d.dailyDay; renderWeekly(); return; }
+    if (d.dailyAssign) {
+      const t = data.tasks.find(item => item.id === d.dailyAssign);
+      if (t) {
+        const selDay = resolveDailyDate(selectedWeek(), dateText());
+        try { changeTaskSchedule(t, '', selDay, '已排到 ' + (selDay === dateText() ? '今天' : selDay.slice(5)) + '。'); }
+        catch (error) { showToast(error.message); }
+      }
+      return;
+    }
+    if (d.dailyPostpone) {
+      const t = data.tasks.find(item => item.id === d.dailyPostpone);
+      if (t) {
+        const selDay = resolveDailyDate(selectedWeek(), dateText());
+        const nextDay = shiftDate(selDay, 1);
+        try { changeTaskSchedule(t, '', nextDay, '已顺延到 ' + nextDay.slice(5) + '。'); }
+        catch (error) { showToast(error.message); }
+      }
+      return;
+    }
+    if (d.dailyUnpin) {
+      const t = data.tasks.find(item => item.id === d.dailyUnpin);
+      if (t) {
+        const targetWeek = assignedWeek(t) || selectedWeek().id;
+        const hasDueHint = t.dueDate && t.dueDate <= dateText();
+        try {
+          changeTaskSchedule(t, targetWeek, '', hasDueHint
+            ? '已清空计划日，放回 ' + targetWeek + '（该任务仍有硬截止日期）。'
+            : '已放回 ' + targetWeek + ' 本周任务。');
+        } catch (error) { showToast(error.message); }
+      }
+      return;
+    }
     if (d.focusTask) { focusTask(d.focusTask); return; }
     if (control.hasAttribute('data-focus-quick')) {
       if (weekView !== 'tasks') { weekView = 'tasks'; renderWeekly(); }
@@ -6827,6 +7172,7 @@ l0,-`+(e+144)+`c-2,-159.3,-10,-310.7,-24,-454c-53.3,-528,-210,-949.7,
   document.addEventListener('keydown', event => {
     if (event.altKey && event.key.toLowerCase() === 'n' && tab === 'weekly' && !document.querySelector('dialog[open]')) {
       event.preventDefault();
+      if (weekView === 'daily') { $('dailyQuickTitle')?.focus(); return; }
       if (weekView !== 'tasks') { weekView = 'tasks'; renderWeekly(); }
       $('quickTitle').focus();
     }
